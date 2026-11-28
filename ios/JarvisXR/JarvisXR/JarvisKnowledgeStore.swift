@@ -588,7 +588,7 @@ private enum JarvisProcedureRequest {
                 Range(match.range(at: index), in: text).map { String(text[$0]).trimmingCharacters(in: .whitespacesAndNewlines) }
             }
         }
-        if let parts = captures(#"(?:apprends|retiens|enregistre|modifie) la m[ée]thode\s+([^:\n]{1,100}?)\s*:\s*(.+)$"#),
+        if let parts = captures(#"(?:apprends|retiens|enregistre|modifie) la m[ée]thode\s+([^:\n]{1,100}?)(?:\s*:\s*|[, ]+voici les [ée]tapes[, ]+)(.+)$"#),
            parts.allSatisfy({ !$0.isEmpty }) { return .teach(parts[0], parts[1]) }
         if let parts = captures(#"(rappelle[- ]moi|relis|oublie|efface) la m[ée]thode\s+(.{1,100}?)\s*[.?!]?$"#) {
             return ["oublie", "efface"].contains(parts[0].lowercased()) ? .forget(parts[1]) : .recall(parts[1])

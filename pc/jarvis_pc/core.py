@@ -147,14 +147,16 @@ class JarvisCore:
         if not query:
             return []
 
+        has_wikipedia = any(line.startswith("Extrait de Wikipédia") for line in context)
+
         def encyclopedia(topic: str) -> list[str]:
             with ThreadPoolExecutor(max_workers=2) as pool:
-                wiki = pool.submit(self._wikipedia, topic)
+                wiki = pool.submit(self._english_wikipedia if has_wikipedia else self._wikipedia, topic)
                 web = pool.submit(self._web, topic)
                 return wiki.result() + web.result()
 
-        lines = self.source_requests.collect(query, bool(subject), encyclopedia if subject else self._web)
-        has_wikipedia = any(line.startswith("Extrait de Wikipédia") for line in context)
+        fetch = encyclopedia if subject else self._web
+        lines = self.source_requests.collect(query, bool(subject), fetch, has_french_excerpt=has_wikipedia and bool(subject))
         return [line for line in lines
                 if line not in context and not (has_wikipedia and line.startswith("Extrait de Wikipédia"))]
 
@@ -168,13 +170,17 @@ class JarvisCore:
         if not (found and text):
             return []
         lines = [f"Extrait de Wikipédia sur « {found[0]} » : {text}"]
+        return lines + JarvisCore._english_wikipedia(found[0])
+
+    @staticmethod
+    def _english_wikipedia(title: str) -> list[str]:
         try:
-            english = internet.english_wikipedia(found[0])
+            english = internet.english_wikipedia(title)
         except (OSError, ValueError):
             english = None
-        if english:
-            lines.append(f"Extrait de Wikipedia en anglais sur « {english[0]} » : " + re.sub(r"\s*\([^()]*\)", "", english[1]).strip())
-        return lines
+        if not english:
+            return []
+        return [f"Extrait de Wikipedia en anglais sur « {english[0]} » : " + re.sub(r"\s*\([^()]*\)", "", english[1]).strip()]
 
     @staticmethod
     def _web(subject: str, sources: int = 3) -> list[str]:

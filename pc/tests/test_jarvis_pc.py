@@ -435,7 +435,7 @@ def test_jarvis_learns_remembers_and_forgets(memory, tmp_path):
     assert knowledge.context_lines("Combien font 2 et 2 ?") == [], "only relevant memories reach the brain"
     knowledge.cache_answer("Qui était Marie Curie ?", "Une physicienne et chimiste, deux fois prix Nobel.", ["Extrait de Wikipédia sur « Marie Curie » : …"])
     assert knowledge.cache_answer("Quelle météo demain ?", "Il pleuvra demain sur Paris.", ["Extrait de x : y"]) is None, "volatile"
-    assert any("déjà vérifiée" in line for line in knowledge.context_lines("Marie Curie, c'était qui ?"))
+    assert any("Synthèse mémorisée" in line for line in knowledge.context_lines("Marie Curie, c'était qui ?"))
     knowledge.learn("Non, c'est 1873", previous_question="En quelle année l'arrêt Blanco ?")
     assert any(n["kind"] == "correction" for n in knowledge.notes.values())
     again = Knowledge(knowledge.folder)
@@ -598,4 +598,21 @@ def test_time_budget_uses_the_corrected_duration():
     checks = duration_checks("Finalement, j’ai une heure vingt. Combien de marge ?", history)
     assert len(checks) == 2 and "de 10 minutes." in checks[1]
     assert "de -10 minutes." in duration_checks("J’ai une heure. Quelle marge ?", history)[1]
+    assert "de 20 minutes." in duration_checks("J’ai une heure et demie. Quelle marge ?", history)[1]
+    assert duration_checks("Il reste combien de marge ?", history) == []
+    assert duration_checks("J’ai 1,5 heure. Quelle marge ?", history) == []
+    assert duration_checks("J’ai 1h20. Quelle marge ?", [{"user": "Le train part à 14h30."}]) == []
     assert duration_checks("Change de sujet.", history) == []
+
+def test_iphone_excerpt_skips_duplicate_wikipedia_without_poisoning_pc_cache(memory, router):
+    settings = FakeSettings()
+    settings.internet = True
+    core = JarvisCore(settings, memory, FakeBrain(), router)
+    fetched = []
+    core._wikipedia = lambda subject: fetched.append(subject) or ["Extrait de Wikipédia : PC"]
+    core._english_wikipedia = lambda _: []
+    core._web = lambda _: ["Extrait de la fiche : Web"]
+    assert core.research("Qui est Marie Curie ?", ["Extrait de Wikipédia : iPhone"]) == ["Extrait de la fiche : Web"]
+    assert not fetched
+    assert len(core.research("Qui est Marie Curie ?")) == 2
+    assert fetched == ["Marie Curie"]

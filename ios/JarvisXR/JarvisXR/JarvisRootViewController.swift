@@ -1104,6 +1104,10 @@ final class JarvisRootViewController: UIViewController, UITextFieldDelegate {
             setInterfaceState(.ready, hint: "Redemandez cette action lorsque l’écran est disponible.")
             return
         }
+        guard !JarvisConfirmations.shared.isWaiting else {
+            setInterfaceState(.ready, hint: "Une confirmation est en attente. Répondez vous-même pour continuer.")
+            return
+        }
         let turn = brainTurn
         let alert = UIAlertController(title: "Exécuter cette action ?", message: command, preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "Annuler", style: .cancel) { [weak self] _ in
@@ -1111,7 +1115,7 @@ final class JarvisRootViewController: UIViewController, UITextFieldDelegate {
             self.setInterfaceState(.ready, hint: "Action annulée.")
         })
         alert.addAction(UIAlertAction(title: "Exécuter", style: .default) { [weak self] _ in
-            guard let self, self.brainTurn == turn, !self.isOffScreen, !JarvisEmergencyStop.shared.isEngaged else { return }
+            guard let self, self.brainTurn == turn, !self.isOffScreen, !JarvisConfirmations.shared.isWaiting, !JarvisEmergencyStop.shared.isEngaged else { return }
             let decision = self.assistant.decide(command)
             if decision.response.data["action"] == "local_brain" {
                 self.askLocalBrain(question, allowCommands: false)

@@ -23,8 +23,8 @@ class SourceRequests:
         self.in_flight = {}
         self.cache = OrderedDict()
 
-    def collect(self, subject, encyclopedic, fetch):
-        key = (encyclopedic, subject.casefold())
+    def collect(self, subject, encyclopedic, fetch, *, has_french_excerpt=False):
+        key = (encyclopedic, has_french_excerpt, subject.casefold())
         with self.lock:
             cached = self.cache.get(key)
             if cached:

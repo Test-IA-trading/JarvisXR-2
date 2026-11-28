@@ -122,22 +122,33 @@ def duration_checks(question: str, history: list[dict]) -> list[str]:
     def prepared(text):
         return numbers_from_words(normalize(text))
 
-    duration = r"(?:(\d+|une?)\s*(?:heures?\b|h\b)\s*(?:(\d+)(?:\s*minutes?)?)?|(\d+|une?)\s*(?:minutes?\b|min\b))"
+    hours = r"(?P<hours>\d+|une?)\s*(?:heures?\b|h(?![a-z]))"
+    remainder = r"(?P<remainder>\d+|demie?|quart)(?:\s*minutes?\b)?"
+    duration = rf"(?:{hours}(?:\s*(?:et\s+(?:un\s+)?)?{remainder})?|(?P<minutes>\d+|une?)\s*(?:minutes?|min)\b)"
 
     def minutes(match):
+        values = {"un": 1, "une": 1, "demi": 30, "demie": 30, "quart": 15}
         def number(value):
-            return 1 if value in ("un", "une") else int(value or 0)
-        return 60 * number(match[1]) + number(match[2]) + number(match[3])
+            if value is None:
+                return 0
+            return values[value] if value in values else int(value)
+        return 60 * number(match["hours"]) + number(match["remainder"]) + number(match["minutes"])
 
-    request = prepared(question)
-    if "marge" not in request.split() or not history:
+    if not history or "marge" not in prepared(question).split():
         return []
+    previous = str(history[-1].get("user", ""))
+    # Abstain on ranges, clock times with a colon and fractional numeric inputs.
+    if re.search(r"\d\s*[:,.]\s*\d|\b(?:entre|environ|presque|moins|minimum|maximum)\b",
+                 question + " " + previous, re.IGNORECASE):
+        return []
+    request = prepared(question)
     budget = re.search(r"\b(?:j'ai|je dispose de|il me reste)\s+" + duration, request)
     if not budget:
         return []
-    before = prepared(str(history[-1].get("user", "")))
+    before = prepared(previous)
     available = minutes(budget)
-    lengths = dict.fromkeys(minutes(match) for match in re.finditer(r"\b" + duration, before))
+    lengths = dict.fromkeys(minutes(match) for match in re.finditer(r"\b" + duration, before)
+                            if not re.search(r"\b(?:a|vers|des|depuis|jusqu'a)\s+$", before[:match.start()]))
     return [f"Pour une activité de {length} minutes et un créneau de {available} minutes, "
             f"la différence (créneau moins durée) est de {available - length} minutes." for length in lengths]
 

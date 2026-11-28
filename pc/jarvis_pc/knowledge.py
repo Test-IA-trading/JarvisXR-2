@@ -25,7 +25,7 @@ from pathlib import Path
 from .config import data_dir
 
 KINDS = ("preference", "habitude", "fait", "correction", "reponse")
-LABELS = {"preference": "Préférence", "habitude": "Habitude", "fait": "Fait", "correction": "Correction", "reponse": "Réponse vérifiée"}
+LABELS = {"preference": "Préférence", "habitude": "Habitude", "fait": "Fait", "correction": "Correction", "reponse": "Synthèse mémorisée"}
 STOPWORDS = set("""
 a au aux avec ce ces cet cette c ca d de des du elle elles en est et etre eu il ils j je l la le les leur lui m ma mais me
 mes moi mon n ne ni nos notre nous on ou par pas pour qu que qui s sa se ses si son sont sur t ta te tes toi ton tu un une
@@ -253,7 +253,7 @@ class Knowledge:
         return learned
 
     def cache_answer(self, question: str, answer: str, sources: list[str]) -> dict | None:
-        """A verified answer (from sources) to a question that does not change quickly."""
+        """An answer composed with sources. The wording itself has not been independently verified."""
         if not sources or is_volatile(question) or len(answer) < 20:
             return None
         names = sorted({line[len("Extrait de "):].split(" : ")[0].split(" sur « ")[0] for line in sources if line.startswith("Extrait de ")})
@@ -334,7 +334,7 @@ class Knowledge:
                 date = parse_time(note["updated"]).strftime("%d/%m/%Y")
                 old = " (ancien, à confirmer si c'est important)" if note["kind"] == "fait" and parse_time(note["updated"]) < stale_before else ""
                 if note["kind"] == "reponse":
-                    lines.append(f"Réponse déjà vérifiée le {date} à « {note.get('question', '')} » : {note['text']}")
+                    lines.append(f"Synthèse mémorisée le {date} à « {note.get('question', '')} » : {note['text']}")
                 else:
                     lines.append(f"Souvenir ({LABELS[note['kind']].lower()}, {date}){old} : {note['text']}")
         if lines:

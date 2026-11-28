@@ -5,6 +5,11 @@ Référence : [VISION_JARVIS.md](VISION_JARVIS.md). Chaque entrée distingue ce 
 appareil tant que la ligne « iPhone » ne le dit pas.
 
 ## Point de reprise (à lire en premier)
+
+La branche `feature/cerveau-orchestration` poursuit le travail depuis `825c68b`. Le premier lot (`818bf54`) relie l’annulation aux opérations du tour, permet une recherche de notes pendant la conversation et la mémorisation de méthodes sur iPhone. Le compagnon PC partage ses recherches simultanées et respecte le réglage Internet du téléphone. Le banc français local et le protocole de recette physique figurent dans [BENCHMARKS.md](BENCHMARKS.md).
+
+### Point de départ du lot précédent
+
 - Branche de travail : `feature/vision-jarvis-autonome`, partie de `feature/jarvis-v10-iphone` (PR nº 35, pile
   nº 5 à nº 35 non fusionnée) avec `develop` fusionné (PR nº 36 : cahier des charges). Aucune branche de
   référence modifiée ; retour en arrière : revenir à `feature/jarvis-v10-iphone` (commit `24f66b4`).

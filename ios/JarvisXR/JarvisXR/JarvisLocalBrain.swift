@@ -381,7 +381,7 @@ final class JarvisLlamaEngine {
 
     /// Makes the context hold exactly `tokens`, computing only those after the prefix it shares
     /// with what it already holds; at least the last token is computed, for its predictions.
-    private func decodeKeepingSharedPrefix(_ tokens: [llama_token], context: OpaquePointer) throws {
+    private func decodeKeepingSharedPrefix(_ tokens: [llama_token], context: OpaquePointer, isCancelled: () -> Bool = { false }) throws {
         let memory = llama_get_memory(context)
         var shared = 0
         let reusable = min(cachedTokens.count, tokens.count - 1)
@@ -393,6 +393,7 @@ final class JarvisLlamaEngine {
         cachedTokens = Array(tokens.prefix(shared))
         var start = shared
         while start < tokens.count {
+            if isCancelled() { throw JarvisBrainError.cancelled }
             let end = min(start + 512, tokens.count)
             var chunk = Array(tokens[start..<end])
             let status = chunk.withUnsafeMutableBufferPointer { buffer in
@@ -422,7 +423,7 @@ final class JarvisLlamaEngine {
         let reusable = min(cachedTokens.count, promptTokens.count - 1)
         var reused = 0
         while reused < reusable, cachedTokens[reused] == promptTokens[reused] { reused += 1 }
-        try decodeKeepingSharedPrefix(promptTokens, context: context)
+        try decodeKeepingSharedPrefix(promptTokens, context: context, isCancelled: isCancelled)
 
         let sampler = makeSampler(vocab: vocab)
         defer { llama_sampler_free(sampler) }
@@ -866,8 +867,10 @@ final class JarvisLocalBrain {
                     NotificationCenter.default.post(name: .jarvisLocalBrainStateChanged, object: nil)
                 }
             } catch let error as JarvisBrainError {
-                self.engine = nil
-                self.enginePath = nil
+                if error != .cancelled {
+                    self.engine = nil
+                    self.enginePath = nil
+                }
                 DispatchQueue.main.async {
                     guard turn.isActive else { return }
                     completion(.failure(error))

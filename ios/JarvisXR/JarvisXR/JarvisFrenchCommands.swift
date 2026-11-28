@@ -535,7 +535,7 @@ struct JarvisFrenchCommandRouter {
     private func knownFactsAnswer() -> JarvisResponse {
         let notes = memory.loadNotes().filter { !$0.text.hasPrefix(Self.trialNotePrefix) }
         // « Souviens-toi que… » copies (source « note ») are already among the notes.
-        let learned = knowledge.notes.filter { JarvisKnowledgeStore.durableKinds.contains($0.kind) && $0.source != "note" }
+        let learned = knowledge.notes.filter { JarvisKnowledgeStore.syncedKinds.contains($0.kind) && $0.source != "note" }
         var spoken: [String] = []
         if let name = profile.name {
             spoken.append("Vous vous appelez \(name).")
