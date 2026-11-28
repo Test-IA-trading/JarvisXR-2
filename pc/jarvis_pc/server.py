@@ -143,6 +143,7 @@ class JarvisServer:
                     paired = self._authorized()
                     payload = {"name": "Jarvis PC", "version": __version__, "paired": paired}
                     if paired:
+                        payload["supports_research_policy"] = True
                         payload["model"] = server.core.brain.active_model()
                         payload["voice"] = True  # /v1/tts: the iPhone may speak with the PC's voice
                     return self._json(200, payload)
@@ -213,7 +214,7 @@ class JarvisServer:
 
                 try:
                     answer = server.core.ask_brain(question, history, context, on_text=lambda partial: send({"partial": partial}),
-                                                   commands=commands)
+                                                   commands=commands, allow_research=data.get("allow_research", True) is True)
                     send({"final": answer, "tokens_per_second": round(server.core.brain.last_tokens_per_second, 1)})
                 except (BrokenPipeError, ConnectionResetError):
                     return

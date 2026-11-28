@@ -108,6 +108,7 @@ final class JarvisRootViewController: UIViewController, UITextFieldDelegate {
             return
         }
         // Everything stops: the answers still coming are dropped, nothing new starts by itself.
+        memory.research.pause()
         brainTurn += 1
         JarvisLocalBrain.shared.cancel()
         cancelThinkingFiller()
@@ -163,6 +164,7 @@ final class JarvisRootViewController: UIViewController, UITextFieldDelegate {
     }
 
     @objc private func appEnteredBackground() {
+        memory.research.pause()
         let watching = JarvisActivityAttributes.ContentState.watching
         liveShow(watching.phase, title: watching.title, detail: watching.detail)
     }
@@ -1055,6 +1057,7 @@ final class JarvisRootViewController: UIViewController, UITextFieldDelegate {
         conversationActive = source == "voice" && JarvisConversationSettings.isContinuous
         // A new request: an answer still coming for the previous one is dropped.
         brainTurn += 1
+        JarvisLocalBrain.shared.cancel()
         lastCommandText = commandText
         liveShow(.thinking, title: commandText, detail: "Je réfléchis…")
         if !speech.isStreamingReply { brainReplyStreaming = false }
@@ -1097,15 +1100,28 @@ final class JarvisRootViewController: UIViewController, UITextFieldDelegate {
     /// The PC's brain understood a free request as a command (« Préviens Marie que… » →
     /// « envoie un message à Marie pour lui dire que… »): it runs as if said that way.
     private func runBrainCommand(_ command: String, question: String) {
-        let decision = assistant.decide(command)
-        if decision.response.data["action"] == "local_brain" {
-            // Not a command of the iPhone after all: the brain answers the question itself.
-            askLocalBrain(question, allowCommands: false)
+        guard !isOffScreen, presentedViewController == nil, !JarvisEmergencyStop.shared.isEngaged else {
+            setInterfaceState(.ready, hint: "Redemandez cette action lorsque l’écran est disponible.")
             return
         }
-        memory.appendHistory(command: "voice: \(question)", response: decision.response.displayResponse)
-        lastCommandText = command
-        run(decision, source: "voice")
+        let turn = brainTurn
+        let alert = UIAlertController(title: "Exécuter cette action ?", message: command, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "Annuler", style: .cancel) { [weak self] _ in
+            guard let self, self.brainTurn == turn else { return }
+            self.setInterfaceState(.ready, hint: "Action annulée.")
+        })
+        alert.addAction(UIAlertAction(title: "Exécuter", style: .default) { [weak self] _ in
+            guard let self, self.brainTurn == turn, !self.isOffScreen, !JarvisEmergencyStop.shared.isEngaged else { return }
+            let decision = self.assistant.decide(command)
+            if decision.response.data["action"] == "local_brain" {
+                self.askLocalBrain(question, allowCommands: false)
+                return
+            }
+            self.memory.appendHistory(command: question, response: decision.response.displayResponse)
+            self.lastCommandText = command
+            self.run(decision, source: self.lastInputChannel == "voix" ? "voice" : "typed")
+        })
+        present(alert, animated: true)
     }
 
     /// Open question: the local brain writes the answer (shown as it comes), then the
@@ -1136,6 +1152,10 @@ final class JarvisRootViewController: UIViewController, UITextFieldDelegate {
             sentences.forEach { self.speech.appendStreamedReply($0) }
         }, completion: { [weak self] answer in
             guard let self, self.brainTurn == turn else { return }
+            if answer.data["cancelled"] == "true" {
+                self.cancelThinkingFiller()
+                return
+            }
             if answer.data["action"] != "reroute" {
                 JarvisConversationJournal.shared.record(user: question, jarvis: answer.spokenResponse, channel: self.lastInputChannel)
             }

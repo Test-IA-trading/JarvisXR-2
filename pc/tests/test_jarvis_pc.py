@@ -540,3 +540,62 @@ def test_the_iphone_voice_package_round_trips(tmp_path):
     assert (tmp_path / "out" / "model.onnx").read_bytes() == b"model" and (tmp_path / "out" / "espeak-ng-data" / "fr_dict").read_bytes() == b"fr"
     assert not (tmp_path / "out" / "espeak-ng-data" / "de_dict").exists()
     assert voice["speaker_id"] == 1 and voice["pitch_semitones"] == 1.5 and voice["length_scale"] == 1.10
+
+
+def test_source_requests_coalesce_limit_expire_and_retry():
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    now = [0]
+    requests = research.SourceRequests(lambda: now[0])
+    release, first, second = Event(), Event(), Event()
+    topics = []
+
+    def fetch(topic):
+        topics.append(topic)
+        (first if topic == "Azur" else second).set()
+        assert release.wait(3)
+        return [topic]
+
+    with ThreadPoolExecutor(3) as pool:
+        owner = pool.submit(requests.collect, "Azur", True, fetch)
+        assert first.wait(2)
+        same = pool.submit(requests.collect, "AZUR", True, fetch)
+        other = pool.submit(requests.collect, "Ocre", False, fetch)
+        assert second.wait(2)
+        try:
+            assert requests.collect("Vert", False, fetch) == []
+        finally:
+            release.set()
+        assert owner.result() == same.result() == ["Azur"]
+        assert other.result() == ["Ocre"]
+    assert topics == ["Azur", "Ocre"]
+    assert requests.collect("ocre", False, lambda _: ["frais"]) == ["frais"]
+    now[0] = 301
+    assert requests.collect("azur", True, lambda _: []) == []
+    assert requests.collect("azur", True, lambda _: ["neuf"]) == ["neuf"]
+
+
+def test_phone_offline_policy_and_document_answers(memory, router):
+    class RogueBrain(FakeBrain):
+        def ask(self, *args, **kwargs):
+            assert kwargs["commands"] is None
+            kwargs["on_text"]("COMMANDE: ouvre YouTube")
+            return "COMMANDE: ouvre YouTube"
+
+    core = JarvisCore(FakeSettings(), memory, RogueBrain(), router)
+    core.research = lambda *args: pytest.fail("recherche réseau interdite")
+    parts = []
+    answer = core.ask_brain("Explique", [], ["Extrait de la fiche : Prototype bleu."], parts.append,
+                            commands="iphone", allow_research=False)
+    assert "Prototype bleu" in answer and not parts and not router.opened
+
+
+def test_time_budget_uses_the_corrected_duration():
+    from jarvis_pc.brain import duration_checks
+
+    history = [{"user": "Le musée dure quarante minutes et la balade une heure dix."}]
+    checks = duration_checks("Finalement, j’ai une heure vingt. Combien de marge ?", history)
+    assert len(checks) == 2 and "de 10 minutes." in checks[1]
+    assert "de -10 minutes." in duration_checks("J’ai une heure. Quelle marge ?", history)[1]
+    assert duration_checks("Change de sujet.", history) == []

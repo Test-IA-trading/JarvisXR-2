@@ -3,10 +3,59 @@ Wikipédia before the brain answers, so it explains from the article instead of 
 Same rule as the iPhone (JarvisWikipediaAnswer.subject)."""
 from __future__ import annotations
 
+from collections import OrderedDict
+from concurrent.futures import Future
+from threading import Lock
+from time import monotonic
+
 import re
 
 from .phrasing import rewrite
 from .router import normalize, original_after, strip_wake_word
+
+
+class SourceRequests:
+    """Share concurrent lookups and keep recent encyclopedia evidence in RAM."""
+
+    def __init__(self, clock=monotonic):
+        self.clock = clock
+        self.lock = Lock()
+        self.in_flight = {}
+        self.cache = OrderedDict()
+
+    def collect(self, subject, encyclopedic, fetch):
+        key = (encyclopedic, subject.casefold())
+        with self.lock:
+            cached = self.cache.get(key)
+            if cached:
+                expires, lines = cached
+                if self.clock() < expires:
+                    return list(lines)
+                del self.cache[key]
+            pending = self.in_flight.get(key)
+            owner = pending is None
+            if owner:
+                # Leave other conversations available when two distinct topics are fetching.
+                if len(self.in_flight) >= 2:
+                    return []
+                pending = self.in_flight[key] = Future()
+        if not owner:
+            return list(pending.result())
+        try:
+            lines = tuple(fetch(subject))
+            with self.lock:
+                if lines and encyclopedic:
+                    self.cache[key] = (self.clock() + 300, lines)
+                    if len(self.cache) > 32:
+                        self.cache.popitem(last=False)
+            pending.set_result(lines)
+            return list(lines)
+        except BaseException as error:
+            pending.set_exception(error)
+            raise
+        finally:
+            with self.lock:
+                del self.in_flight[key]
 
 PREFIXES = [
     "cherche sur wikipedia", "wikipedia", "qui est", "qui etait", "qui sont", "qui etaient", "qu'est ce que c'est que",

@@ -37,26 +37,27 @@ final class JarvisInternetClient {
 
     // MARK: Requests
 
-    private func fetch(_ url: URL?, completion: @escaping (Result<Data, JarvisInternetFailure>) -> Void) {
+    @discardableResult
+    private func fetch(_ url: URL?, completion: @escaping (Result<Data, JarvisInternetFailure>) -> Void) -> URLSessionDataTask? {
         guard JarvisInternetSettings.isEnabled else {
             completion(.failure(.disabled))
-            return
+            return nil
         }
         guard !JarvisEmergencyStop.shared.isEngaged else {
             completion(.failure(.stopped))
-            return
+            return nil
         }
         guard let url else {
             completion(.failure(.unreadable))
-            return
+            return nil
         }
         // The financial guard (JarvisCostGuard): only services free for Jarvis are called.
         guard JarvisCostGuard.permits(url) else {
             JarvisCostGuard.noteRefusal(url)
             completion(.failure(.notFree(url.host ?? "")))
-            return
+            return nil
         }
-        session.dataTask(with: url) { data, response, error in
+        let task = session.dataTask(with: url) { data, response, error in
             let result: Result<Data, JarvisInternetFailure>
             if error != nil {
                 result = .failure(.unreachable)
@@ -66,10 +67,13 @@ final class JarvisInternetClient {
                 result = .failure(.unreadable)
             }
             DispatchQueue.main.async { completion(result) }
-        }.resume()
+        }
+        task.resume()
+        return task
     }
 
-    private func fetchJSON(_ url: URL?, completion: @escaping (Result<[String: Any], JarvisInternetFailure>) -> Void) {
+    @discardableResult
+    private func fetchJSON(_ url: URL?, completion: @escaping (Result<[String: Any], JarvisInternetFailure>) -> Void) -> URLSessionDataTask? {
         fetch(url) { result in
             completion(result.flatMap { (data: Data) -> Result<[String: Any], JarvisInternetFailure> in
                 guard let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return .failure(.unreadable) }
@@ -214,16 +218,16 @@ final class JarvisInternetClient {
 
     // MARK: Wikipédia
 
-    /// The best article for `subject`: its title and its first two sentences.
     /// The best article for `subject`: its title and the first `sentences` of its introduction.
-    func wikipedia(_ subject: String, sentences: Int = 2, completion: @escaping (Result<(title: String, extract: String), JarvisInternetFailure>) -> Void) {
+    @discardableResult
+    func wikipedia(_ subject: String, sentences: Int = 2, completion: @escaping (Result<(title: String, extract: String), JarvisInternetFailure>) -> Void) -> URLSessionDataTask? {
         let url = Self.url(host: "fr.wikipedia.org", path: "/w/api.php", query: [
             ("action", "query"), ("format", "json"), ("formatversion", "2"),
             ("generator", "search"), ("gsrsearch", subject), ("gsrlimit", "1"),
             ("prop", "extracts|pageprops"), ("ppprop", "disambiguation"),
             ("exintro", "1"), ("explaintext", "1"), ("exsentences", String(max(1, min(sentences, 10)))), ("redirects", "1"),
         ])
-        fetchJSON(url) { result in
+        return fetchJSON(url) { result in
             completion(result.flatMap { (object: [String: Any]) -> Result<(title: String, extract: String), JarvisInternetFailure> in
                 guard let article = JarvisWikipediaAnswer.article(from: object) else { return .failure(.notFound) }
                 return .success(article)

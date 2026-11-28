@@ -63,6 +63,9 @@ struct JarvisFrenchCommandRouter {
         let text = Self.normalize(original)
         guard !text.isEmpty else { return .notHandled }
 
+        if let reply = memory.research.respond(to: Self.stripWakeWord(text), original: spoken, memory: memory) { return .answer(.ok(reply)) }
+        if let reply = knowledge.procedureResponse(for: spoken) { return .answer(.ok(reply)) }
+
         // "Bonjour Jarvis, est-ce que tu m'entends ?" — the first sentence of the field test.
         if containsAny(text, ["tu m'entends", "vous m'entendez", "tu m'ecoutes", "tu me recois", "est ce que ca marche", "test micro", "test du micro"]) {
             return .answer(.ok(

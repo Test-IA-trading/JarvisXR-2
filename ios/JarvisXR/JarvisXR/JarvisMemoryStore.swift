@@ -19,6 +19,7 @@ final class JarvisMemoryStore {
     private let historyKey = "JarvisXR.history"
     private let lastResponseKey = "JarvisXR.lastResponse"
     private let firstLaunchSeenKey = "JarvisXR.firstLaunchSeen"
+    lazy var research = JarvisNoteResearch(defaults: defaults)
     private let defaults: UserDefaults
     private let decoder = JSONDecoder()
     private let encoder = JSONEncoder()
@@ -79,12 +80,21 @@ final class JarvisMemoryStore {
         return notes
     }
 
+    /// Read an immutable snapshot on a worker without sharing the UI decoder or changing storage.
+    func readNotesForResearch() throws -> [JarvisNote] {
+        guard let data = defaults.data(forKey: notesKey) else { return [] }
+        let reader = JSONDecoder()
+        reader.dateDecodingStrategy = .iso8601
+        return try reader.decode([JarvisNote].self, from: data)
+    }
+
     func searchNotes(_ query: String) -> [JarvisNote] {
         let normalized = query.lowercased()
         return loadNotes().filter { $0.text.lowercased().contains(normalized) }
     }
 
     func clearNotes() {
+        research.erase()
         defaults.removeObject(forKey: notesKey)
     }
 

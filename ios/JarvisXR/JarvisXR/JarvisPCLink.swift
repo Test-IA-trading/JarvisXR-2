@@ -185,6 +185,7 @@ final class JarvisPCLink {
         send(request("/v1/health")) { [weak self] result in
             if case .success(let object) = result {
                 self?.lastReachable = (Date(), object["paired"] as? Bool == true)
+                self?.supportsResearchPolicy = object["supports_research_policy"] as? Bool == true
                 self?.hasVoice = object["paired"] as? Bool == true && object["voice"] as? Bool == true
             }
             completion(result.flatMap { (object: [String: Any]) -> Result<String, LinkError> in
@@ -235,6 +236,7 @@ final class JarvisPCLink {
         return (object["partial"] as? String, object["final"] as? String, object["error"] as? String)
     }
 
+    private var supportsResearchPolicy = false
     private var lastReachable: (date: Date, reachable: Bool)?
 
     /// Whether the PC answers, checked in 2 s at most and remembered for 30 s, so a PC that
@@ -248,6 +250,7 @@ final class JarvisPCLink {
             var reachable = false
             if case .success(let object) = result {
                 reachable = object["paired"] as? Bool == true
+                self?.supportsResearchPolicy = object["supports_research_policy"] as? Bool == true
                 self?.hasVoice = reachable && object["voice"] as? Bool == true
             }
             self?.lastReachable = (Date(), reachable)
@@ -258,28 +261,29 @@ final class JarvisPCLink {
     /// An open question for the PC's brain; `onPartial` receives the answer as it is written.
     /// With `commands`, the brain may answer « COMMANDE: appelle Paul » for a request the
     /// iPhone can run (JarvisBrainCommand).
-    func ask(question: String, history: [JarvisChatTurn], context: [String], commands: Bool = false, onPartial: @escaping (String) -> Void, completion: @escaping (Result<String, LinkError>) -> Void) {
+    func ask(question: String, history: [JarvisChatTurn], context: [String], commands: Bool = false, turn: JarvisReasoningTurn? = nil, onPartial: @escaping (String) -> Void, completion: @escaping (Result<String, LinkError>) -> Void) {
         guard isConfigured else {
             completion(.failure(.notConfigured))
             return
         }
         checkReachable { [weak self] reachable in
-            guard let self, reachable else {
+            guard let self, reachable, JarvisInternetSettings.isEnabled || self.supportsResearchPolicy else {
                 completion(.failure(.unreachable("pas de réponse")))
                 return
             }
-            self.stream(question: question, history: history, context: context, commands: commands, onPartial: onPartial, completion: completion)
+            guard turn?.isActive != false else { return }
+            self.stream(turn: turn, question: question, history: history, context: context, commands: commands, onPartial: onPartial, completion: completion)
         }
     }
 
     static func askBody(question: String, history: [JarvisChatTurn], context: [String], commands: Bool) -> [String: Any] {
         let turns = history.suffix(6).map { ["user": $0.user, "assistant": $0.assistant] }
-        var body: [String: Any] = ["question": question, "history": turns, "context": context]
+        var body: [String: Any] = ["question": question, "history": turns, "context": context, "allow_research": JarvisInternetSettings.isEnabled]
         if commands { body["commands"] = "iphone" }
         return body
     }
 
-    private func stream(question: String, history: [JarvisChatTurn], context: [String], commands: Bool, onPartial: @escaping (String) -> Void, completion: @escaping (Result<String, LinkError>) -> Void) {
+    private func stream(turn: JarvisReasoningTurn?, question: String, history: [JarvisChatTurn], context: [String], commands: Bool, onPartial: @escaping (String) -> Void, completion: @escaping (Result<String, LinkError>) -> Void) {
         let body = Self.askBody(question: question, history: history, context: context, commands: commands)
         // The PC may need a few seconds to load its model the first time.
         guard let request = request("/v1/ask", method: "POST", body: body, timeout: 30) else {
@@ -287,7 +291,7 @@ final class JarvisPCLink {
             return
         }
         let session = self.session
-        Task {
+        let task = Task {
             let result: Result<String, LinkError>
             do {
                 let (bytes, response) = try await session.bytes(for: request)
@@ -311,10 +315,12 @@ final class JarvisPCLink {
                 result = .failure(.unreachable(error.localizedDescription))
             }
             await MainActor.run {
+                guard turn?.isActive != false else { return }
                 if case .failure(.unreachable) = result { self.lastReachable = nil }
                 completion(result)
             }
         }
+        turn?.onCancel { task.cancel() }
     }
 
     // MARK: Shared memory and messages from the PC

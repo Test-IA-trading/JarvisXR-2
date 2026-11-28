@@ -114,6 +114,34 @@ COMPLEX_MARKERS = (
 SIMPLE_STARTS = ("bonjour", "salut", "merci", "ca va", "coucou", "qui es tu", "quelle heure", "quel jour", "bonne nuit", "oui", "non", "d'accord")
 
 
+def duration_checks(question: str, history: list[dict]) -> list[str]:
+    """Exact differences for a corrected time budget, using only user-stated durations."""
+    from .mathsolver import numbers_from_words
+    from .router import normalize
+
+    def prepared(text):
+        return numbers_from_words(normalize(text))
+
+    duration = r"(?:(\d+|une?)\s*(?:heures?\b|h\b)\s*(?:(\d+)(?:\s*minutes?)?)?|(\d+|une?)\s*(?:minutes?\b|min\b))"
+
+    def minutes(match):
+        def number(value):
+            return 1 if value in ("un", "une") else int(value or 0)
+        return 60 * number(match[1]) + number(match[2]) + number(match[3])
+
+    request = prepared(question)
+    if "marge" not in request.split() or not history:
+        return []
+    budget = re.search(r"\b(?:j'ai|je dispose de|il me reste)\s+" + duration, request)
+    if not budget:
+        return []
+    before = prepared(str(history[-1].get("user", "")))
+    available = minutes(budget)
+    lengths = dict.fromkeys(minutes(match) for match in re.finditer(r"\b" + duration, before))
+    return [f"Pour une activité de {length} minutes et un créneau de {available} minutes, "
+            f"la différence (créneau moins durée) est de {available - length} minutes." for length in lengths]
+
+
 def difficulty(question: str) -> str:
     """« simple » (a greeting, a short fact: answered at once, briefly), « complexe »
     (reasoning, maths, code, a comparison: more room and care) or « normale »."""
@@ -207,6 +235,9 @@ class OllamaBrain:
         if level == "complexe" and not commands and not thinker:
             messages[0]["content"] += "\n" + DRAFT
         content = question
+        checks = duration_checks(question, history or [])
+        if checks:
+            content += "\n\nCalculs vérifiés pour les durées évoquées, à appliquer à l’activité demandée :\n" + "\n".join(checks)
         if len(excerpts) == 1:
             content += "\n\n(" + excerpts[0] + ")"
         elif excerpts:

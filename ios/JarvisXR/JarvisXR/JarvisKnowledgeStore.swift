@@ -27,8 +27,9 @@ final class JarvisKnowledgeStore {
 
     /// « reponse »: an answer kept to answer the same question at once (§8.3), with its
     /// provenance, date and validity; never synchronized as a fact.
-    static let labels = ["preference": "préférence", "habitude": "habitude", "fait": "fait", "correction": "correction", "reponse": "réponse mémorisée"]
-    static let durableKinds: Set<String> = ["preference", "habitude", "fait", "correction"]
+    static let labels = ["preference": "préférence", "habitude": "habitude", "fait": "fait", "correction": "correction", "reponse": "réponse mémorisée", "methode": "méthode"]
+    static let syncedKinds: Set<String> = ["preference", "habitude", "fait", "correction"]
+    static let durableKinds = syncedKinds.union(["methode"])
     static let folderName = "Mémoire Jarvis"
 
     let folder: URL
@@ -110,8 +111,12 @@ final class JarvisKnowledgeStore {
         return "---\n" + header.joined(separator: "\n") + "\n---\n" + note.text + (links.isEmpty ? "" : "\n\nLiens : " + links) + "\n"
     }
 
-    private func save(_ note: Note) {
-        try? Self.render(note).write(to: url(for: note), atomically: true, encoding: .utf8)
+    @discardableResult
+    private func save(_ note: Note) -> Bool {
+        do {
+            try Self.render(note).write(to: url(for: note), atomically: true, encoding: .utf8)
+            return true
+        } catch { return false }
     }
 
     private func remove(_ note: Note) {
@@ -169,6 +174,36 @@ final class JarvisKnowledgeStore {
         return Double(left.intersection(right).count) / Double(left.union(right).count)
     }
 
+    /// Read or teach a named procedure without interpreting its steps as commands.
+    func procedureResponse(for input: String) -> String? {
+        guard let request = JarvisProcedureRequest.parse(input) else { return nil }
+        lock.lock()
+        defer { lock.unlock() }
+        let known = byID.values.first {
+            $0.kind == "methode" && Self.fold($0.question ?? "").folded == Self.fold(request.title).folded
+        }
+        switch request {
+        case .teach(let title, let steps):
+            let stamp = Self.now()
+            var note = known ?? Note(id: UUID().uuidString, kind: "methode", text: steps, created: stamp,
+                                     updated: stamp, source: "utilisateur", question: title)
+            note.text = steps
+            note.updated = stamp
+            guard save(note) else { return "Je n’ai pas pu enregistrer cette méthode." }
+            byID[note.id] = note
+            return "J’ai enregistré la méthode « \(title) »."
+        case .recall(let title):
+            return known?.text ?? "Je ne connais pas la méthode « \(title) »."
+        case .forget(let title):
+            guard let known else { return "Je ne connais pas la méthode « \(title) »." }
+            do {
+                try FileManager.default.removeItem(at: url(for: known))
+                byID[known.id] = nil
+                return "J’ai oublié la méthode « \(title) »."
+            } catch { return "Je n’ai pas pu effacer cette méthode." }
+        }
+    }
+
     // MARK: Writing
 
     /// The note that already says the same thing, or the same subject with another value
@@ -208,6 +243,8 @@ final class JarvisKnowledgeStore {
     /// What the user just said about themselves, or a correction of the previous answer.
     @discardableResult
     func learn(said: String, previousQuestion: String? = nil) -> [Note] {
+        // A quoted example inside an explicitly taught procedure is not a separate personal fact.
+        guard JarvisProcedureRequest.parse(said) == nil else { return [] }
         let mapped = Self.fold(said)
         let folded = mapped.folded as NSString
         let whole = NSRange(location: 0, length: folded.length)
@@ -247,7 +284,7 @@ final class JarvisKnowledgeStore {
         lock.lock()
         defer { lock.unlock() }
         let asked = Set(Self.tokens(request))
-        guard let best = byID.values.max(by: { Set(Self.tokens($0.text)).intersection(asked).count < Set(Self.tokens($1.text)).intersection(asked).count }),
+        guard let best = byID.values.filter({ $0.kind != "methode" }).max(by: { Set(Self.tokens($0.text)).intersection(asked).count < Set(Self.tokens($1.text)).intersection(asked).count }),
               !Set(Self.tokens(best.text)).intersection(asked).isEmpty else { return nil }
         remove(best)
         deletedIDs = Array((deletedIDs + [best.id]).suffix(200))
@@ -260,7 +297,7 @@ final class JarvisKnowledgeStore {
     /// Everything the PC must know: the notes (the most recent version wins there) and the deletions.
     func syncPayload() -> [[String: Any]] {
         // Kept answers stay on the iPhone: the PC checks and keeps its own (knowledge.py).
-        var items: [[String: Any]] = notes.filter { Self.durableKinds.contains($0.kind) }.map { note in
+        var items: [[String: Any]] = notes.filter { Self.syncedKinds.contains($0.kind) }.map { note in
             var item: [String: Any] = ["id": note.id, "kind": note.kind, "text": note.text, "updated": note.updated]
             if let question = note.question { item["question"] = question }
             return item
@@ -276,11 +313,12 @@ final class JarvisKnowledgeStore {
         defer { lock.unlock() }
         for item in items {
             guard let id = item["id"] as? String else { continue }
+            guard byID[id]?.kind != "methode" else { continue }
             if item["deleted"] as? Bool == true {
                 if let known = byID[id] { remove(known) }
                 continue
             }
-            guard let kind = item["kind"] as? String, Self.labels[kind] != nil, let text = item["text"] as? String, !text.isEmpty else { continue }
+            guard let kind = item["kind"] as? String, Self.syncedKinds.contains(kind), let text = item["text"] as? String, !text.isEmpty else { continue }
             let updated = item["updated"] as? String ?? Self.now()
             if let known = byID[id], known.updated >= updated { continue }
             // The same memory learned on both devices (two ids): the most recent one is kept, once.
@@ -336,7 +374,7 @@ final class JarvisKnowledgeStore {
     /// The memories that answer `question`, best first: the words and lemmas they share,
     /// rare ones counting more; then, with no shared word, a very close meaning (the same
     /// thing said otherwise). Kept answers only when `kinds` asks for them.
-    func relevant(to question: String, limit: Int = 4, kinds: Set<String> = JarvisKnowledgeStore.durableKinds) -> [Note] {
+    func relevant(to question: String, limit: Int = 4, kinds: Set<String> = JarvisKnowledgeStore.syncedKinds) -> [Note] {
         let asked = Self.words(of: question)
         let askedMeaning = JarvisLanguageTools.meaning(question)
         lock.lock()
@@ -503,8 +541,8 @@ final class JarvisKnowledgeStore {
     func inventory() -> (count: Int, words: String, kept: Int) {
         let all = notes
         let durable = all.filter { Self.durableKinds.contains($0.kind) }
-        let plural = ["preference": "préférences", "habitude": "habitudes", "fait": "faits", "correction": "corrections"]
-        let parts = ["preference", "fait", "habitude", "correction"].compactMap { kind -> String? in
+        let plural = ["preference": "préférences", "habitude": "habitudes", "fait": "faits", "correction": "corrections", "methode": "méthodes"]
+        let parts = ["preference", "fait", "habitude", "correction", "methode"].compactMap { kind -> String? in
             let number = durable.filter { $0.kind == kind }.count
             guard number > 0 else { return nil }
             return "\(number) \(number == 1 ? (Self.labels[kind] ?? kind) : (plural[kind] ?? kind))"
@@ -529,5 +567,32 @@ final class JarvisKnowledgeStore {
         deletedIDs = []
         defaults.set(deletedIDs, forKey: deletedKey)
         return count
+    }
+}
+
+private enum JarvisProcedureRequest {
+    case teach(String, String), recall(String), forget(String)
+
+    var title: String {
+        switch self {
+        case .teach(let value, _), .recall(let value), .forget(let value): return value
+        }
+    }
+
+    static func parse(_ input: String) -> Self? {
+        let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        func captures(_ pattern: String) -> [String]? {
+            guard let regex = try? NSRegularExpression(pattern: #"(?is)^(?:jarvis[\s,]+)?"# + pattern),
+                  let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) else { return nil }
+            return (1..<match.numberOfRanges).compactMap { index in
+                Range(match.range(at: index), in: text).map { String(text[$0]).trimmingCharacters(in: .whitespacesAndNewlines) }
+            }
+        }
+        if let parts = captures(#"(?:apprends|retiens|enregistre|modifie) la m[ée]thode\s+([^:\n]{1,100}?)\s*:\s*(.+)$"#),
+           parts.allSatisfy({ !$0.isEmpty }) { return .teach(parts[0], parts[1]) }
+        if let parts = captures(#"(rappelle[- ]moi|relis|oublie|efface) la m[ée]thode\s+(.{1,100}?)\s*[.?!]?$"#) {
+            return ["oublie", "efface"].contains(parts[0].lowercased()) ? .forget(parts[1]) : .recall(parts[1])
+        }
+        return nil
     }
 }

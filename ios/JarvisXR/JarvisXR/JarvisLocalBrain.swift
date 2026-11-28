@@ -528,9 +528,8 @@ final class JarvisLocalBrain {
     let maxAnswerTokens = 256
     private var downloader: JarvisModelDownloader { fixedDownloader ?? JarvisModelDownloader.downloader(for: model) }
     private let queue = DispatchQueue(label: "jarvis.local-brain", qos: .userInitiated)
-    private let cancelLock = NSLock()
-    private var cancelRequested = false
-    private(set) var isGenerating = false
+    private var activeTurn: JarvisReasoningTurn?
+    var isGenerating: Bool { activeTurn?.isActive == true }
     private(set) var measurement = Measurement()
     #if canImport(llama)
     private var engine: JarvisLlamaEngine?
@@ -603,6 +602,7 @@ final class JarvisLocalBrain {
         onPartial: @escaping (String) -> Void,
         completion: @escaping (JarvisResponse) -> Void
     ) {
+        cancel()
         guard !JarvisEmergencyStop.shared.isEngaged else {
             let message = "L'arrêt d'urgence est actif : je ne réfléchis à rien. Dites « reprends » pour reprendre."
             completion(JarvisResponse(status: .unavailable, spokenResponse: message, displayResponse: message))
@@ -615,24 +615,32 @@ final class JarvisLocalBrain {
             completion(.ok(kept.text, display: kept.text + "\n" + JarvisKnowledgeStore.provenance(of: kept), data: ["memory": "answer_reused"]))
             return
         }
-        // Connected mode: « Qu'est-ce que l'arrêt Blanco ? » is looked up on Wikipédia; the
-        // PC's brain then explains the article in its own words, or the article's first
-        // sentences are said. The brains answer alone when Wikipédia has nothing.
-        if JarvisInternetSettings.isEnabled, let subject = JarvisWikipediaAnswer.subject(in: question) {
-            let explained = pcLink.isConfigured && pcLink.usesPCBrain
-            JarvisInternetClient.shared.wikipedia(subject, sentences: explained ? 6 : 3) { [weak self] result in
-                guard case .success(let article) = result else {
-                    self?.answerWithBrains(question, conversation: conversation, profile: profile, memory: memory, pcLink: pcLink, now: now,
-                                           allowCommands: allowCommands, onPartial: onPartial, completion: completion)
-                    return
-                }
-                self?.answerWithBrains(question, conversation: conversation, profile: profile, memory: memory, pcLink: pcLink, now: now,
-                                       article: article, allowCommands: false, onPartial: onPartial, completion: completion)
-            }
-            return
+        let turn = JarvisReasoningTurn()
+        activeTurn = turn
+        turn.onCancel {
+            completion(.ok("", display: "", data: ["cancelled": "true"], shouldSpeak: false))
         }
-        answerWithBrains(question, conversation: conversation, profile: profile, memory: memory, pcLink: pcLink, now: now,
-                         allowCommands: allowCommands, onPartial: onPartial, completion: completion)
+        let usePC = pcLink.isConfigured && pcLink.usesPCBrain
+        JarvisAnswerPreparation.run(turn: turn, checkPC: { done in
+            if usePC { pcLink.checkReachable(completion: done) } else { done(false) }
+        }, lookup: { done in
+            guard JarvisInternetSettings.isEnabled, let subject = JarvisWikipediaAnswer.subject(in: question) else {
+                done(nil)
+                return
+            }
+            let task = JarvisInternetClient.shared.wikipedia(subject, sentences: usePC ? 6 : 3) { result in
+                done(try? result.get())
+            }
+            turn.onCancel { task?.cancel() }
+        }, ready: { [weak self] reachable, article in
+            self?.answerWithBrains(question, conversation: conversation, profile: profile, memory: memory, pcLink: pcLink, now: now,
+                                   turn: turn, reachable: reachable, article: article, allowCommands: allowCommands && article == nil,
+                                   onPartial: onPartial) { answer in
+                guard turn.finish() else { return }
+                self?.activeTurn = nil
+                completion(answer)
+            }
+        })
     }
 
     /// What Wikipédia says, when no brain explains it.
@@ -651,12 +659,15 @@ final class JarvisLocalBrain {
         memory: JarvisMemoryStore,
         pcLink: JarvisPCLink,
         now: Date,
+        turn: JarvisReasoningTurn,
+        reachable: Bool,
         article: (title: String, extract: String)? = nil,
         allowCommands: Bool,
         onPartial: @escaping (String) -> Void,
         completion: @escaping (JarvisResponse) -> Void
     ) {
         let withoutPC = { [weak self] in
+            guard turn.isActive else { return }
             if let article {
                 // The small brain of the iPhone would embroider: Wikipédia's own words instead.
                 let response = Self.wikipediaResponse(article)
@@ -664,10 +675,10 @@ final class JarvisLocalBrain {
                 JarvisKnowledgeStore.shared.keepAnswer(question: question, answer: response.spokenResponse, source: "Wikipédia", verified: true)
                 completion(response)
             } else {
-                self?.answerOnDevice(question, conversation: conversation, profile: profile, memory: memory, now: now, onPartial: onPartial, completion: completion)
+                self?.answerOnDevice(question, turn: turn, conversation: conversation, profile: profile, memory: memory, now: now, onPartial: onPartial, completion: completion)
             }
         }
-        guard pcLink.isConfigured, pcLink.usesPCBrain else {
+        guard reachable, pcLink.isConfigured, pcLink.usesPCBrain else {
             withoutPC()
             return
         }
@@ -677,21 +688,23 @@ final class JarvisLocalBrain {
         }
         var heardFromPC = false
         let interruptions = conversation.interruptions
-        pcLink.ask(question: question, history: conversation.recentTurns, context: context, commands: allowCommands, onPartial: { partial in
+        pcLink.ask(question: question, history: conversation.recentTurns, context: context, commands: allowCommands, turn: turn, onPartial: { partial in
             // « COMMANDE: … » is a rewording for the iPhone, never shown or said.
-            guard !JarvisBrainCommand.mayBeCommand(partial) else { return }
+            guard turn.isActive, !JarvisBrainCommand.mayBeCommand(partial) else { return }
             heardFromPC = true
             onPartial(partial)
         }, completion: { result in
+            guard turn.isActive else { return }
             switch result {
             case .success(let answer):
                 if let command = JarvisBrainCommand.parse(answer) {
+                    guard allowCommands else { withoutPC(); return }
                     completion(.ok("", display: "", data: ["action": "reroute", "text": command, "question": question], shouldSpeak: false))
                     return
                 }
                 conversation.recordAnswer(user: question, assistant: answer, interruptionsAtRequest: interruptions)
                 JarvisKnowledgeStore.shared.keepAnswer(question: question, answer: answer, source: article == nil ? "Jarvis PC" : "Jarvis PC et Wikipédia",
-                                                        verified: article != nil)
+                                                        verified: false)
                 completion(.ok(answer))
             case .failure:
                 if heardFromPC {
@@ -706,6 +719,7 @@ final class JarvisLocalBrain {
 
     private func answerOnDevice(
         _ question: String,
+        turn: JarvisReasoningTurn,
         conversation: JarvisConversationContext,
         profile: JarvisUserProfile,
         memory: JarvisMemoryStore,
@@ -731,7 +745,8 @@ final class JarvisLocalBrain {
         let system = JarvisChatPrompt.systemPrompt(now: now, context: conversation.brainContextLines() + profile.brainContextLines(memory: memory) + JarvisKnowledgeStore.shared.contextLines(for: question), question: question)
         let prompt = JarvisChatPrompt.chatML(system: system, history: conversation.recentTurns, question: question)
         let interruptions = conversation.interruptions
-        generate(prompt: prompt, onPartial: onPartial) { result in
+        generate(prompt: prompt, turn: turn, onPartial: onPartial) { result in
+            guard turn.isActive else { return }
             switch result {
             case .success(let answer):
                 conversation.recordAnswer(user: question, assistant: answer, interruptionsAtRequest: interruptions)
@@ -744,15 +759,9 @@ final class JarvisLocalBrain {
     }
 
     func cancel() {
-        cancelLock.lock()
-        cancelRequested = true
-        cancelLock.unlock()
-    }
-
-    private var isCancelled: Bool {
-        cancelLock.lock()
-        defer { cancelLock.unlock() }
-        return cancelRequested
+        let turn = activeTurn
+        activeTurn = nil
+        turn?.cancel()
     }
 
     func unloadIfIdle() {
@@ -799,21 +808,13 @@ final class JarvisLocalBrain {
         #endif
     }
 
-    private func generate(prompt: String, onPartial: @escaping (String) -> Void, completion: @escaping (Result<String, JarvisBrainError>) -> Void) {
+    private func generate(prompt: String, turn: JarvisReasoningTurn, onPartial: @escaping (String) -> Void, completion: @escaping (Result<String, JarvisBrainError>) -> Void) {
         #if canImport(llama)
-        guard !isGenerating else {
-            completion(.failure(.generationFailed("busy")))
-            return
-        }
-        isGenerating = true
-        cancelLock.lock()
-        cancelRequested = false
-        cancelLock.unlock()
         let path = downloader.modelFileURL.path
         let requiredMemory = model.requiredMemoryBytes
         let maxTokens = maxAnswerTokens
         queue.async { [weak self] in
-            guard let self else { return }
+            guard let self, turn.isActive else { return }
             var loadSeconds: Double?
             do {
                 if self.enginePath != path {
@@ -838,29 +839,26 @@ final class JarvisLocalBrain {
                 let output = try engine.generate(
                     prompt: prompt,
                     maxTokens: maxTokens,
-                    isCancelled: { self.isCancelled },
+                    isCancelled: { !turn.isActive },
                     onText: { partial in
                         let now = Date()
                         guard now.timeIntervalSince(lastPublished) > 0.15 else { return }
                         lastPublished = now
                         let cleaned = JarvisAnswerCleaner.clean(partial)
-                        DispatchQueue.main.async { onPartial(cleaned) }
+                        DispatchQueue.main.async { if turn.isActive { onPartial(cleaned) } }
                     }
                 )
                 let seconds = Date().timeIntervalSince(start)
-                let cancelled = self.isCancelled
                 let answer = JarvisAnswerCleaner.clean(output.text)
                 DispatchQueue.main.async {
-                    self.isGenerating = false
+                    guard turn.isActive else { return }
                     if let loadSeconds { self.measurement.loadSeconds = loadSeconds }
                     self.measurement.lastTokens = output.tokens
                     self.measurement.lastSeconds = seconds
                     self.measurement.lastPromptTokens = output.promptTokens
                     self.measurement.lastReusedTokens = output.reusedTokens
                     self.measurement.lastFirstTokenSeconds = output.firstToken
-                    if cancelled {
-                        completion(.failure(.cancelled))
-                    } else if answer.isEmpty {
+                    if answer.isEmpty {
                         completion(.failure(.emptyAnswer))
                     } else {
                         completion(.success(answer))
@@ -871,13 +869,13 @@ final class JarvisLocalBrain {
                 self.engine = nil
                 self.enginePath = nil
                 DispatchQueue.main.async {
-                    self.isGenerating = false
+                    guard turn.isActive else { return }
                     completion(.failure(error))
                 }
             } catch {
                 self.engine = nil
                 DispatchQueue.main.async {
-                    self.isGenerating = false
+                    guard turn.isActive else { return }
                     completion(.failure(.generationFailed("\(error)")))
                 }
             }

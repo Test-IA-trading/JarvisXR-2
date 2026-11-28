@@ -44,15 +44,15 @@ class JarvisCore:
         self.inbox: list[dict] = []  # messages waiting for the iPhone
         self.lock = threading.Lock()
         self.timers: list[threading.Timer] = []
-        self._research_cache: dict[str, list[str]] = {}
+        self.source_requests = research.SourceRequests()
         self.forgotten: list[str] = []  # deleted memories, told to the iPhone at the next sync
 
     def handle(self, text: str, source: str = "pc", on_text=None) -> Answer:
-        self.last_sources = []
+        sources: list[str] = []
         answer = self._forget(text) or self.router.route(text)
         if answer is None:
-            answer = self._brain_answer(text, on_text)
-        self.after_turn(text, answer.spoken, self.last_sources)
+            answer = self._brain_answer(text, on_text, sources)
+        self.after_turn(text, answer.spoken, sources)
         if answer.data.get("brain") is None:
             # A command: the brain's history shows it as one, so « et Netflix ? » becomes « COMMANDE: ouvre Netflix »
             # instead of an imitated « Je lance… » that does nothing.
@@ -76,7 +76,7 @@ class JarvisCore:
     def after_turn(self, question: str, answer: str, sources: list[str]) -> None:
         """Learns from the exchange in the background (the answer is never delayed): what the user
         said about themselves, a correction of the previous answer, a verified answer to keep."""
-        previous = next((turn["user"] for turn in reversed(self.history) if turn.get("user") != question), None)
+        previous = next((turn["user"] for turn in reversed(list(self.history)) if turn.get("user") != question), None)
         if re.match(r"(?i)^\s*(?:jarvis[ ,]*)?(?:oublie|efface)", question):
             return  # « Oublie que j'aime le café » is not learned again
 
@@ -90,11 +90,11 @@ class JarvisCore:
 
         threading.Thread(target=work, daemon=True).start()
 
-    def _brain_answer(self, text: str, on_text) -> Answer:
+    def _brain_answer(self, text: str, on_text, sources: list[str]) -> Answer:
         found = self.research(text)
         context = self.memory.context_lines() + self.knowledge.context_lines(text) + found
         try:
-            spoken = self.brain.ask(text, list(self.history), context, on_text=guarded(on_text), commands=PC_COMMANDS)
+            spoken = self.brain.ask(text, list(self.history), context, on_text=guarded(on_text), commands=None if found else PC_COMMANDS)
         except Exception as error:  # noqa: BLE001 — explained to the user instead
             if found:
                 source, text = re.match(r"Extrait de (.+?)(?: sur « .* »)? : (.*)", found[0], re.S).groups()
@@ -103,6 +103,8 @@ class JarvisCore:
             return Answer(spoken, data={"brain": ""})
         command = command_in(spoken)
         if command is not None:
+            if found:
+                return Answer(found[0], data={"brain": ""})
             rerouted = self.router.route(command)
             if rerouted is not None:
                 rerouted.data.setdefault("command", command)
@@ -114,17 +116,20 @@ class JarvisCore:
                 spoken = ""
             if not spoken or command_in(spoken) is not None:
                 spoken = "Je ne sais pas encore faire cela sur le PC."
-        self.last_sources = found
+        sources.extend(found)
         return Answer(spoken, data={"brain": self.brain.active_model() or ""})
 
-    def ask_brain(self, question: str, history: list[dict], context: list[str], on_text=None, commands: str | None = None) -> str:
+    def ask_brain(self, question: str, history: list[dict], context: list[str], on_text=None, commands: str | None = None, *, allow_research: bool = True) -> str:
         """An open question from the iPhone: the PC's brain, with what both know. With
         `commands="iphone"`, an action comes back as « COMMANDE: … » for the iPhone to run."""
         merged = self.memory.context_lines() + [line for line in context if line not in self.memory.context_lines()]
-        found = self.research(question, merged)
+        found = self.research(question, merged) if allow_research else []
         merged += self.knowledge.context_lines(question) + found
-        extra = IPHONE_COMMANDS if commands == "iphone" else None
-        spoken = self.brain.ask(question, history, merged, on_text=guarded(on_text) if extra else on_text, commands=extra)
+        evidence = [line for line in merged if line.startswith("Extrait de ")]
+        extra = IPHONE_COMMANDS if commands == "iphone" and not evidence else None
+        spoken = self.brain.ask(question, history, merged, on_text=guarded(on_text), commands=extra)
+        if extra is None and command_in(spoken) is not None:
+            spoken = evidence[0] if evidence else "Je n’ai pas pu formuler une réponse."
         if command_in(spoken) is None:
             self.history.append({"user": question, "assistant": spoken})
             self.after_turn(question, spoken, found)
@@ -138,17 +143,19 @@ class JarvisCore:
         if not getattr(self.settings, "internet", False):
             return []
         subject = research.knowledge_subject(question)
-        if not subject:
-            # A question about today's world (« Qui a gagné le match hier ? »): the web, fresh each time.
-            query = research.web_query(question)
-            return [line for line in self._web(query) if line not in context] if query else []
-        key = subject.lower()
-        if key not in self._research_cache:
+        query = subject or research.web_query(question)
+        if not query:
+            return []
+
+        def encyclopedia(topic: str) -> list[str]:
             with ThreadPoolExecutor(max_workers=2) as pool:
-                wiki, web = pool.submit(self._wikipedia, subject), pool.submit(self._web, subject)
-                self._research_cache[key] = wiki.result() + web.result()
-        has_wikipedia = any(line.startswith("Extrait de Wikipédia") for line in context)  # the iPhone sent it already
-        return [line for line in self._research_cache[key]
+                wiki = pool.submit(self._wikipedia, topic)
+                web = pool.submit(self._web, topic)
+                return wiki.result() + web.result()
+
+        lines = self.source_requests.collect(query, bool(subject), encyclopedia if subject else self._web)
+        has_wikipedia = any(line.startswith("Extrait de Wikipédia") for line in context)
+        return [line for line in lines
                 if line not in context and not (has_wikipedia and line.startswith("Extrait de Wikipédia"))]
 
     @staticmethod
