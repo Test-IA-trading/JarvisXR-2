@@ -248,6 +248,7 @@ final class JarvisDuplexAudio {
 final class JarvisDuplexListener {
     private let lock = NSLock()
     private var request: SFSpeechAudioBufferRecognitionRequest?
+    private var session: JarvisTranscriptionSession?
     private var preRoll: [AVAudioPCMBuffer] = []
     private var preRollDuration: TimeInterval = 0
     private let maximumPreRoll: TimeInterval = 1.2
@@ -289,7 +290,8 @@ final class JarvisDuplexListener {
         let duration = Double(buffer.frameLength) / max(buffer.format.sampleRate, 1)
         lock.lock()
         let current = request
-        if current == nil, let copy = JarvisDuplexAudio.copy(buffer) {
+        let currentSession = session
+        if current == nil, currentSession == nil, let copy = JarvisDuplexAudio.copy(buffer) {
             preRoll.append(copy)
             preRollDuration += duration
             while preRollDuration > maximumPreRoll, preRoll.count > 1 {
@@ -307,6 +309,7 @@ final class JarvisDuplexListener {
         let onDoubleClap = self.onDoubleClap
         lock.unlock()
         current?.append(buffer)
+        currentSession?.append(buffer)
         onLevel?(level, meter.nonZeroBufferCount > 0, meter.hasHeardSound, meter.peakDecibels)
         if fired, let onPossibleBargeIn {
             DispatchQueue.main.async(execute: onPossibleBargeIn)
@@ -325,13 +328,27 @@ final class JarvisDuplexListener {
         preRoll = []
         preRollDuration = 0
         request = newRequest
+        session = nil
         lock.unlock()
         earlier.forEach { newRequest.append($0) }
+    }
+
+    /// The same for the iOS 26 recognizer of the turn (Réglages › Écoute).
+    func attach(session newSession: JarvisTranscriptionSession, withPreRoll: Bool) {
+        lock.lock()
+        let earlier = withPreRoll ? preRoll : []
+        preRoll = []
+        preRollDuration = 0
+        request = nil
+        session = newSession
+        lock.unlock()
+        earlier.forEach { newSession.append($0) }
     }
 
     func detach() {
         lock.lock()
         request = nil
+        session = nil
         lock.unlock()
     }
 

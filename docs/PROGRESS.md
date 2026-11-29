@@ -28,7 +28,7 @@ La branche `feature/cerveau-orchestration` poursuit le travail depuis `825c68b`.
 | E · Caméra | Désactivation temporaire réversible (§22), `JarvisFeatures.cameraEnabled` | Écrit ; CI à passer |
 | F · Voix | −2 demi-tons par défaut, « voix plus grave / plus aiguë / normale » | Écrit ; à écouter sur iPhone |
 | G · Conversation lot 1 | Parole réellement diffusée (CONVERSATION_NATURELLE, lot 1) : `JarvisSpokenReply`, `noteInterruptedTurn`, `recordAnswer` | Écrit (`0ee67e1`), XCTest ajoutés ; CI 46078976615 en cours |
-| H · ASR iOS 26 | `SpeechAnalyzer` en option, comparé sur l'iPhone | À faire |
+| H · ASR iOS 26 | `SpeechTranscriber` en option (Réglages › Écoute, désactivé par défaut), repli classique automatique (DECISIONS D8) | Écrit sur `feature/cerveau-orchestration`, XCTest ajoutés ; CI à passer ; comparaison iPhone à faire |
 | I · Modèle local | Banc d'essai sur l'appareil, candidats 2026 (DECISIONS D7) | À faire |
 
 ## Journal

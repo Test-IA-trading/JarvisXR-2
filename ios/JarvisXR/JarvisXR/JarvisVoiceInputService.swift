@@ -154,18 +154,30 @@ struct JarvisVoiceSignalMeter {
 final class JarvisRecognitionSink {
     private let lock = NSLock()
     private var request: SFSpeechAudioBufferRecognitionRequest?
+    /// The iOS 26 recognizer of the turn, instead of the request (Réglages › Écoute).
+    private var session: JarvisTranscriptionSession?
 
     func replace(_ newRequest: SFSpeechAudioBufferRecognitionRequest?) {
         lock.lock()
         request = newRequest
+        if newRequest != nil { session = nil }
+        lock.unlock()
+    }
+
+    func replace(session newSession: JarvisTranscriptionSession?) {
+        lock.lock()
+        session = newSession
+        if newSession != nil { request = nil }
         lock.unlock()
     }
 
     func append(_ buffer: AVAudioPCMBuffer) {
         lock.lock()
         let current = request
+        let currentSession = session
         lock.unlock()
         current?.append(buffer)
+        currentSession?.append(buffer)
     }
 }
 
@@ -214,6 +226,8 @@ final class JarvisVoiceInputService: NSObject {
     private var voiceActivity = JarvisVoiceActivity()
     /// The classic microphone's speech request, swapped when the turn goes on in a new recognition.
     private var classicSink: JarvisRecognitionSink?
+    /// The iOS 26 recognizer of this turn (Réglages › Écoute), nil with the classic one.
+    private var transcription: JarvisTranscriptionSession?
     private var listenStartedAt: Date?
     private var silenceTimer: Timer?
     private var maxListenTimer: Timer?
@@ -441,7 +455,13 @@ final class JarvisVoiceInputService: NSObject {
         let (recognitionRequest, onDevice) = makeRequest(for: recognizer)
         request = recognitionRequest
         let sink = JarvisRecognitionSink()
-        sink.replace(recognitionRequest)
+        // Réglages › Écoute: the iOS 26 recognizer hears the request instead, when it is ready.
+        transcription = makeAnalyzerSession(turn: turn)
+        if let transcription {
+            sink.replace(session: transcription)
+        } else {
+            sink.replace(recognitionRequest)
+        }
         classicSink = sink
 
         inputNode.removeTap(onBus: 0)
@@ -491,11 +511,65 @@ final class JarvisVoiceInputService: NSObject {
         audioEngine = engine
         starting = false
         capturing = true
-        lastDiagnostic = "Écoute \(locale.identifier), moteur \(onDevice ? "local (sur l'iPhone)" : "Apple en ligne"), \(Int(format.sampleRate)) Hz, entrée \(audioSession.currentRoute.inputs.first?.portType.rawValue ?? "inconnue")."
+        lastDiagnostic = "Écoute \(locale.identifier), moteur \(engineDescription(onDevice: onDevice)), \(Int(format.sampleRate)) Hz, entrée \(audioSession.currentRoute.inputs.first?.portType.rawValue ?? "inconnue")."
 
         onStateChange?(.listening)
         startEndpointTimers(turn: turn)
-        startRecognitionTask(with: recognizer, request: recognitionRequest, onDevice: onDevice, turn: turn)
+        if transcription == nil {
+            startRecognitionTask(with: recognizer, request: recognitionRequest, onDevice: onDevice, turn: turn)
+        }
+    }
+
+    private func engineDescription(onDevice: Bool) -> String {
+        if transcription != nil { return "SpeechAnalyzer d'iOS 26 (sur l'iPhone)" }
+        return onDevice ? "local (sur l'iPhone)" : "Apple en ligne"
+    }
+
+    /// The iOS 26 recognizer for a request, when chosen in Réglages › Écoute and ready; nil
+    /// otherwise (the classic recognizer listens). The wake word keeps the classic one.
+    private func makeAnalyzerSession(turn: Int) -> JarvisTranscriptionSession? {
+        guard mode == .command, JarvisListeningSettings.usesSpeechAnalyzer, JarvisSpeechAnalyzerSupport.isReady else { return nil }
+        guard #available(iOS 26.0, *) else { return nil }
+        let segmentID = segment
+        return JarvisSpeechAnalyzerSession(locale: JarvisSpeechAnalyzerSupport.locale, onText: { [weak self] text in
+            guard let self, self.generation == turn, self.segment == segmentID, self.capturing else { return }
+            self.receiveTranscript(text, turn: turn)
+        }, onFailure: { [weak self] error in
+            guard let self, self.generation == turn, self.segment == segmentID, self.capturing else { return }
+            JarvisSpeechAnalyzerSupport.noteFailure(error)
+            self.fallBackToClassicRecognition(turn: turn)
+        })
+    }
+
+    /// The iOS 26 recognizer stopped during the turn: the classic one goes on, the words
+    /// already heard kept (the next turns use the classic one until the app is relaunched).
+    private func fallBackToClassicRecognition(turn: Int) {
+        guard let recognizer, capturing, generation == turn else { return }
+        transcription?.cancel()
+        transcription = nil
+        committedTranscript = lastTranscript
+        segment += 1
+        let (nextRequest, onDevice) = makeRequest(for: recognizer)
+        request = nextRequest
+        if duplexTurn {
+            JarvisDuplexAudio.shared.listener.attach(nextRequest, withPreRoll: false)
+        } else {
+            classicSink?.replace(nextRequest)
+        }
+        lastDiagnostic += " SpeechAnalyzer arrêté : écoute classique."
+        startRecognitionTask(with: recognizer, request: nextRequest, onDevice: onDevice, turn: turn)
+    }
+
+    /// The words of the turn so far, from either recognizer: shown, and the end of the turn
+    /// moved after them (while waiting for « Jarvis », only words addressed to Jarvis count).
+    private func receiveTranscript(_ transcript: String, turn: Int) {
+        if transcript != lastTranscript { lastWordsAt = Date() }
+        lastTranscript = transcript
+        onPartialTranscript?(transcript)
+        let addressed = mode == .command || JarvisWakeWord.command(in: transcript) != nil
+        if addressed, !transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            scheduleSilenceEndpoint(turn: turn)
+        }
     }
 
     /// The speech request of a turn: French, partial results as they come, punctuation (it
@@ -526,16 +600,9 @@ final class JarvisVoiceInputService: NSObject {
             DispatchQueue.main.async {
                 guard let self, self.generation == turn, self.segment == segmentID, self.capturing else { return }
                 if let segmentText {
-                    let transcript = JarvisTurnEndDetector.joined(self.committedTranscript, segmentText)
-                    if transcript != self.lastTranscript { self.lastWordsAt = Date() }
-                    self.lastTranscript = transcript
-                    self.onPartialTranscript?(transcript)
                     // While waiting for « Jarvis », other voices (a TV, a conversation)
                     // do not end the turn: only the request that follows the wake word does.
-                    let addressed = self.mode == .command || JarvisWakeWord.command(in: transcript) != nil
-                    if addressed, !transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        self.scheduleSilenceEndpoint(turn: turn)
-                    }
+                    self.receiveTranscript(JarvisTurnEndDetector.joined(self.committedTranscript, segmentText), turn: turn)
                 }
                 if isFinal {
                     // Apple closed its text at a pause: in a request, Jarvis's own end of turn
@@ -732,7 +799,13 @@ final class JarvisVoiceInputService: NSObject {
         }
         // The last second heard comes first: words said as the turn started are kept,
         // unless it may hold Jarvis's own voice (plain microphone, Jarvis just spoke).
-        listener.attach(recognitionRequest, withPreRoll: JarvisDuplexAudio.shared.preRollIsFreeOfJarvis)
+        // Réglages › Écoute: the iOS 26 recognizer hears the request instead, when it is ready.
+        transcription = makeAnalyzerSession(turn: turn)
+        if let transcription {
+            listener.attach(session: transcription, withPreRoll: JarvisDuplexAudio.shared.preRollIsFreeOfJarvis)
+        } else {
+            listener.attach(recognitionRequest, withPreRoll: JarvisDuplexAudio.shared.preRollIsFreeOfJarvis)
+        }
         armClaps(always: false)
         starting = false
         capturing = true
@@ -740,10 +813,12 @@ final class JarvisVoiceInputService: NSObject {
         let echo = audio.usesVoiceProcessing ? "son de conversation (annulation d'écho)" : "micro de veille"
         let recovered = audio.recoveries > 0 ? ", micro relancé \(audio.recoveries) fois après un changement audio" : ""
         let place = UIApplication.shared.applicationState == .active ? "" : ", en arrière-plan"
-        lastDiagnostic = "Écoute \(locale.identifier), moteur \(onDevice ? "local (sur l'iPhone)" : "Apple en ligne"), \(echo)\(recovered)\(place)."
+        lastDiagnostic = "Écoute \(locale.identifier), moteur \(engineDescription(onDevice: onDevice)), \(echo)\(recovered)\(place)."
         onStateChange?(.listening)
         startEndpointTimers(turn: turn)
-        startRecognitionTask(with: recognizer, request: recognitionRequest, onDevice: onDevice, turn: turn)
+        if transcription == nil {
+            startRecognitionTask(with: recognizer, request: recognitionRequest, onDevice: onDevice, turn: turn)
+        }
     }
 
     private static let fillers: Set<String> = ["euh", "heu", "hum", "hmm", "mmh", "mm", "ah", "oh", "bah", "ben", "pff"]
@@ -814,7 +889,10 @@ final class JarvisVoiceInputService: NSObject {
             engine.inputNode.removeTap(onBus: 0)
         }
         classicSink?.replace(nil)
+        classicSink?.replace(session: nil)
         classicSink = nil
+        transcription?.cancel()
+        transcription = nil
         audioEngine = nil
         if endRequest { request?.endAudio() }
         if cancelTask { task?.cancel() } else { task?.finish() }

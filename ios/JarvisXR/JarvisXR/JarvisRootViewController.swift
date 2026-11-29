@@ -86,6 +86,8 @@ final class JarvisRootViewController: UIViewController, UITextFieldDelegate {
         setInterfaceState(speech.isEnabled ? .standby : .quiet, hint: "JARVIS est prêt.")
         // The words and meanings of the memories are computed once, away from the screen.
         DispatchQueue.global(qos: .utility).async { JarvisKnowledgeStore.shared.warmUp() }
+        // Réglages › Écoute: whether iOS 26's recognizer can listen in French is known before the first request.
+        if JarvisListeningSettings.usesSpeechAnalyzer { JarvisSpeechAnalyzerSupport.refresh(install: false) }
     }
 
     // MARK: Emergency stop (docs/VISION_JARVIS.md §17.1)

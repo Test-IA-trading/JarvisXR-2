@@ -318,6 +318,51 @@ final class JarvisSettingsViewController: UIViewController {
 
     // MARK: - Voice of Jarvis
 
+    // MARK: - Listening (docs/DECISIONS.md D8)
+
+    private let analyzerSwitch = UISwitch()
+    private let analyzerStatusLabel = UILabel()
+
+    /// « Écoute nouvelle génération »: iOS 26's recognizer for the requests, to compare with
+    /// the classic one on the iPhone; the classic one takes over whenever it cannot listen.
+    private func buildListeningSection() {
+        stackView.addArrangedSubview(sectionHeading("Écoute"))
+        let explanation = "Reconnaissance d'iOS 26 (SpeechAnalyzer), faite pour les phrases longues et naturelles, entièrement sur l'iPhone et gratuite. À l'activation, iOS installe une fois son modèle français. En cas de problème, l'écoute classique reprend toute seule."
+        configureSwitch(
+            analyzerSwitch,
+            label: "Écoute nouvelle génération (iOS 26)",
+            hint: explanation,
+            identifier: "jarvis.settings.listening.analyzer",
+            action: #selector(analyzerSwitchChanged)
+        )
+        analyzerSwitch.isOn = JarvisListeningSettings.usesSpeechAnalyzer
+        stackView.addArrangedSubview(settingPanel(title: "Écoute nouvelle génération (iOS 26)", detail: explanation, control: analyzerSwitch))
+        analyzerStatusLabel.font = UIFont.preferredFont(forTextStyle: .footnote)
+        analyzerStatusLabel.adjustsFontForContentSizeCategory = true
+        analyzerStatusLabel.textColor = JarvisTheme.mutedText
+        analyzerStatusLabel.numberOfLines = 0
+        analyzerStatusLabel.accessibilityIdentifier = "jarvis.settings.listening.status"
+        analyzerStatusLabel.accessibilityTraits.insert(.updatesFrequently)
+        stackView.addArrangedSubview(analyzerStatusLabel)
+        refreshAnalyzerStatus()
+    }
+
+    private func refreshAnalyzerStatus() {
+        analyzerStatusLabel.text = JarvisListeningSettings.usesSpeechAnalyzer
+            ? JarvisSpeechAnalyzerSupport.description
+            : "Désactivée : l'écoute classique de l'iPhone est utilisée."
+    }
+
+    @objc private func analyzerSwitchChanged() {
+        JarvisListeningSettings.usesSpeechAnalyzer = analyzerSwitch.isOn
+        refreshAnalyzerStatus()
+        guard analyzerSwitch.isOn else { return }
+        JarvisSpeechAnalyzerSupport.refresh(install: true) { [weak self] in
+            self?.refreshAnalyzerStatus()
+        }
+        refreshAnalyzerStatus()
+    }
+
     private func buildVoiceSection() {
         stackView.addArrangedSubview(sectionHeading("Voix de Jarvis"))
         voiceStatusLabel.font = UIFont.preferredFont(forTextStyle: .body)
@@ -742,6 +787,7 @@ final class JarvisSettingsViewController: UIViewController {
         configureSegmented(voiceProfileControl, identifier: "jarvis.settings.voiceProfile", action: #selector(profileChanged))
         stackView.addArrangedSubview(settingPanel(title: "Profil vocal", detail: "Modifie le débit, la tonalité et le volume de la voix système locale.", control: voiceProfileControl))
 
+        buildListeningSection()
         buildVoiceSection()
 
         buildBrainSection()
