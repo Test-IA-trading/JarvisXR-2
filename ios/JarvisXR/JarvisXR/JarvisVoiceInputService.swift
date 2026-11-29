@@ -233,6 +233,8 @@ final class JarvisVoiceInputService: NSObject {
     private var maxListenTimer: Timer?
     private var noSpeechTimer: Timer?
     private var bufferWatchdog: Timer?
+    /// The iOS 26 recognizer must write words once the user speaks (`watchAnalyzer`).
+    private var analyzerWatchdog: Timer?
     private var generation = 0
     private var capturing = false
     private var starting = false
@@ -517,6 +519,8 @@ final class JarvisVoiceInputService: NSObject {
         startEndpointTimers(turn: turn)
         if transcription == nil {
             startRecognitionTask(with: recognizer, request: recognitionRequest, onDevice: onDevice, turn: turn)
+        } else {
+            watchAnalyzer(turn: turn)
         }
     }
 
@@ -539,6 +543,25 @@ final class JarvisVoiceInputService: NSObject {
             JarvisSpeechAnalyzerSupport.noteFailure(error)
             self.fallBackToClassicRecognition(turn: turn)
         })
+    }
+
+    /// The user has spoken for a while (3 s after the start, voice heard) and the iOS 26
+    /// recognizer wrote nothing: too slow or deaf on this iPhone, the classic one takes over
+    /// this turn and the next ones (« il n'entend plus rien » must never last).
+    private func watchAnalyzer(turn: Int) {
+        analyzerWatchdog?.invalidate()
+        analyzerWatchdog = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] timer in
+            guard let self, self.generation == turn, self.capturing, self.transcription != nil,
+                  self.lastTranscript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                timer.invalidate()
+                return
+            }
+            let elapsed = Date().timeIntervalSince(self.listenStartedAt ?? Date())
+            guard elapsed >= 3, self.voiceActivity.lastVoice != nil else { return }
+            timer.invalidate()
+            JarvisSpeechAnalyzerSupport.noteSilence()
+            self.fallBackToClassicRecognition(turn: turn)
+        }
     }
 
     /// The iOS 26 recognizer stopped during the turn: the classic one goes on, the words
@@ -818,6 +841,8 @@ final class JarvisVoiceInputService: NSObject {
         startEndpointTimers(turn: turn)
         if transcription == nil {
             startRecognitionTask(with: recognizer, request: recognitionRequest, onDevice: onDevice, turn: turn)
+        } else {
+            watchAnalyzer(turn: turn)
         }
     }
 
@@ -964,6 +989,8 @@ final class JarvisVoiceInputService: NSObject {
         maxListenTimer?.invalidate()
         noSpeechTimer?.invalidate()
         bufferWatchdog?.invalidate()
+        analyzerWatchdog?.invalidate()
+        analyzerWatchdog = nil
         silenceTimer = nil
         maxListenTimer = nil
         noSpeechTimer = nil

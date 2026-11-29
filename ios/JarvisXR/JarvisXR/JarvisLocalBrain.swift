@@ -375,7 +375,9 @@ final class JarvisLlamaEngine {
         contextParameters.n_ctx = UInt32(contextLength)
         contextParameters.n_batch = 512
         contextParameters.n_ubatch = 512
-        let threads = Int32(max(2, min(4, ProcessInfo.processInfo.activeProcessorCount - 2)))
+        // Two threads: the model runs on the GPU (Metal); the processor stays for the
+        // recognizer, the microphone and Jarvis's voice, which render at the same time.
+        let threads: Int32 = 2
         contextParameters.n_threads = threads
         contextParameters.n_threads_batch = threads
         guard let loadedContext = llama_init_from_model(loadedModel, contextParameters) else {
@@ -407,15 +409,6 @@ final class JarvisLlamaEngine {
         var reusedTokens: Int
         /// Seconds from the call to the first token written (prompt computation included).
         var firstToken: Double?
-    }
-
-    /// Computes the prompt (`prompt`) once, keeping the part shared with the context: used
-    /// after loading, while the user is still speaking, so the first answer starts sooner.
-    func prefill(_ prompt: String) throws {
-        guard let context, let vocab else { throw JarvisBrainError.modelLoadFailed }
-        let tokens = try tokenize(prompt, vocab: vocab)
-        guard tokens.count > 1, tokens.count < Int(contextLength) / 2 else { return }
-        try decodeKeepingSharedPrefix(tokens, context: context)
     }
 
     /// Makes the context hold exactly `tokens`, computing only those after the prefix it shares
@@ -813,40 +806,6 @@ final class JarvisLocalBrain {
         queue.async { [weak self] in
             self?.engine = nil
             self?.enginePath = nil
-        }
-        #endif
-    }
-
-    /// While the user is still speaking (§10.1 of docs/VISION_JARVIS.md): loads the model if
-    /// needed and computes the rules every prompt starts with, so the answer only waits for
-    /// the question's own words. Nothing is said or kept; a question asked meanwhile simply
-    /// waits on the same queue.
-    func prepare() {
-        #if canImport(llama)
-        guard availability == .ready, !isGenerating else { return }
-        let path = downloader.modelFileURL.path
-        let requiredMemory = model.requiredMemoryBytes
-        queue.async { [weak self] in
-            guard let self else { return }
-            do {
-                if self.enginePath != path {
-                    self.engine = nil
-                    self.enginePath = nil
-                }
-                if self.engine == nil {
-                    let available = Int64(os_proc_available_memory())
-                    guard available <= 0 || available >= requiredMemory else { return }
-                    let loadStart = Date()
-                    self.engine = try JarvisLlamaEngine(modelPath: path)
-                    self.enginePath = path
-                    let seconds = Date().timeIntervalSince(loadStart)
-                    DispatchQueue.main.async { self.measurement.loadSeconds = seconds }
-                }
-                try self.engine?.prefill(JarvisChatPrompt.staticPrefix)
-            } catch {
-                self.engine = nil
-                self.enginePath = nil
-            }
         }
         #endif
     }

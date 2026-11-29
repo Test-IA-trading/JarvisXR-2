@@ -400,8 +400,11 @@ final class JarvisSpeechService: NSObject, AVSpeechSynthesizerDelegate, @uncheck
         for piece in pieces {
             renderThroughConversationAudio(piece, utterance: pieces.count == 1 ? utterance : makeUtterance(piece, profile: profile), generation: generation)
         }
-        // A voice that renders nothing: the synthesizer says the text instead.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+        // A voice that renders nothing: the synthesizer says the text instead. Jarvis's own
+        // voice gets longer (8 s): while the brain writes, its first sentence can take a few
+        // seconds, and switching to the iPhone's voice was heard as « not the right voice ».
+        let patience: TimeInterval = JarvisLocalVoice.shared.isUsable ? 8 : 3
+        DispatchQueue.main.asyncAfter(deadline: .now() + patience) { [weak self] in
             guard let self, self.duplexGeneration == generation, self.duplexActive, !self.duplexStarted else { return }
             self.stopConversationVoice(reportFinish: false)
             self.activateAudioSession()

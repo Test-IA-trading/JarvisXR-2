@@ -731,10 +731,9 @@ final class JarvisRootViewController: UIViewController, UITextFieldDelegate {
                 self.setInterfaceState(.listening, hint: self.currentTurnIsAutomatic
                     ? "Je vous écoute (conversation continue)."
                     : "Micro actif. Parlez maintenant.")
-                // While the user speaks, the iPhone's brain loads and computes its fixed rules.
-                if !(JarvisPCLink.shared.isConfigured && JarvisPCLink.shared.usesPCBrain) {
-                    JarvisLocalBrain.shared.prepare()
-                }
+                // Nothing heavy while the user speaks: loading the brain here (1,3 Go, its rules
+                // computed) took the processor from Apple's recognizer, which then heard almost
+                // nothing (owner's test of preversion 13). The brain loads with the question.
             case .hearingSound:
                 self.setVoiceStage(.sound)
                 if self.voiceInput.currentTranscript.isEmpty {

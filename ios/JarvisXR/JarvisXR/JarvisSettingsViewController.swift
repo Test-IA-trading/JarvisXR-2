@@ -45,7 +45,7 @@ final class JarvisSettingsViewController: UIViewController {
 
     // Local brain (on-device language model) controls.
     private let brainExplanationLabel = UILabel()
-    private let brainModelControl = UISegmentedControl(items: ["Standard", "Avancé"])
+    private let brainModelControl = UISegmentedControl(items: ["Standard", "Avancé", "Ancien"])
     private let brainStatusLabel = UILabel()
     private let brainSwitch = UISwitch()
     private var brainActionButton: UIButton?
@@ -448,7 +448,7 @@ final class JarvisSettingsViewController: UIViewController {
         configureSegmented(brainModelControl, identifier: "jarvis.settings.brain.model", action: #selector(brainModelChanged))
         stackView.addArrangedSubview(settingPanel(
             title: "Cerveau",
-            detail: "Standard : \(standard.displayName), \(standard.sizeDescription), rapide, bien plus capable que l'ancien cerveau standard. Avancé : \(advanced.displayName), \(advanced.sizeDescription), bien meilleur en raisonnement et en maths, plus lent ; il lui faut environ \(JarvisLocalModel.gigabytes(advanced.requiredMemoryBytes)) de mémoire libre.",
+            detail: "Standard : \(standard.displayName), \(standard.sizeDescription), rapide et bien plus capable. Ancien : \(JarvisLocalModel.qwen25Instruct1_5B.displayName), le plus léger, si le nouveau gêne. Avancé : \(advanced.displayName), \(advanced.sizeDescription), bien meilleur en raisonnement et en maths, plus lent ; il lui faut environ \(JarvisLocalModel.gigabytes(advanced.requiredMemoryBytes)) de mémoire libre.",
             control: brainModelControl
         ))
 
@@ -484,7 +484,7 @@ final class JarvisSettingsViewController: UIViewController {
         let downloader = JarvisModelDownloader.shared
         let model = brain.model
         brainExplanationLabel.text = "Pour répondre aux questions libres sans Internet ni PC, JARVIS utilise un modèle de langage installé sur l'iPhone : \(model.displayName), licence \(model.license), \(model.sizeDescription) téléchargés une seule fois depuis \(model.source). Vos questions restent sur l'iPhone."
-        brainModelControl.selectedSegmentIndex = model.isAdvanced ? 1 : 0
+        brainModelControl.selectedSegmentIndex = model.isAdvanced ? 1 : (model.isLegacy ? 2 : 0)
         // One download at a time: the choice waits until it ends.
         brainModelControl.isEnabled = !JarvisModelDownloader.isAnyDownloading
         brainSwitch.isOn = brain.isEnabled
@@ -499,10 +499,6 @@ final class JarvisSettingsViewController: UIViewController {
             brainActionButton?.isEnabled = false
         } else if downloader.isDownloading {
             title = "Annuler le téléchargement"
-            brainActionButton?.isEnabled = true
-        } else if model.isLegacy {
-            // The first standard brain still answers; the new one is one touch away.
-            title = "Installer le nouveau cerveau : \(JarvisLocalModel.qwen35_2B.displayName) (\(JarvisLocalModel.qwen35_2B.sizeDescription))"
             brainActionButton?.isEnabled = true
         } else if downloader.isInstalled {
             title = "Supprimer le cerveau (\(brain.model.sizeDescription))"
@@ -527,19 +523,18 @@ final class JarvisSettingsViewController: UIViewController {
             refreshBrainSection()
             return
         }
-        JarvisLocalModel.selected = brainModelControl.selectedSegmentIndex == 1 ? .qwen3Instruct4B : .qwen35_2B
+        switch brainModelControl.selectedSegmentIndex {
+        case 1: JarvisLocalModel.selected = .qwen3Instruct4B
+        // « Ancien »: Qwen2.5 1.5B, one touch back when the new brain does not suit the iPhone.
+        case 2: JarvisLocalModel.selected = .qwen25Instruct1_5B
+        default: JarvisLocalModel.selected = .qwen35_2B
+        }
         JarvisLocalBrain.shared.unloadIfIdle()
         NotificationCenter.default.post(name: .jarvisLocalBrainStateChanged, object: nil)
         refreshBrainSection()
     }
 
     @objc private func brainActionTapped() {
-        if JarvisLocalBrain.shared.model.isLegacy, !JarvisModelDownloader.isAnyDownloading {
-            // Qwen2.5 1.5B keeps answering until Qwen3.5 2B is installed (JarvisLocalModel.selected).
-            JarvisLocalModel.selected = .qwen35_2B
-            JarvisLocalBrain.shared.unloadIfIdle()
-            NotificationCenter.default.post(name: .jarvisLocalBrainStateChanged, object: nil)
-        }
         let downloader = JarvisModelDownloader.shared
         let model = JarvisLocalBrain.shared.model
         if downloader.isDownloading {

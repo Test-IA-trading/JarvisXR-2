@@ -83,6 +83,11 @@ enum JarvisSpeechAnalyzerSupport {
         state = .unavailable("erreur pendant l'écoute (\((error as NSError).domain) \((error as NSError).code))")
     }
 
+    /// The user spoke and nothing was written: the classic recognizer until the next launch.
+    static func noteSilence() {
+        state = .unavailable("aucun mot reçu alors que vous parliez")
+    }
+
     @available(iOS 26.0, *)
     private static func check(install: Bool) async -> State {
         let wanted = locale.identifier(.bcp47)
