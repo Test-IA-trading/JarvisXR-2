@@ -46,15 +46,33 @@ struct JarvisLocalModel: Equatable {
         source: "Hugging Face (Unsloth, modèle Qwen)"
     )
 
-    /// Standard first, then Avancé, as in Settings.
-    static let catalog: [JarvisLocalModel] = [.qwen25Instruct1_5B, .qwen3Instruct4B]
+    /// Qwen3.5 2B (2026), Q4_K_M quantisation published by Unsloth: the standard brain since
+    /// 29 November 2026 (docs/DECISIONS.md D7, the owner asked for a more capable iPhone
+    /// brain), a generation newer than Qwen2.5 1.5B for 1.3 GB; Apache 2.0. It can think
+    /// aloud: its answers are asked without (`thinks`, JarvisChatPrompt.chatML).
+    static let qwen35_2B = JarvisLocalModel(
+        identifier: "qwen3.5-2b-q4_k_m",
+        displayName: "Qwen3.5 2B",
+        fileName: "Qwen3.5-2B-Q4_K_M.gguf",
+        downloadURL: URL(string: "https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/main/Qwen3.5-2B-Q4_K_M.gguf")!,
+        sha256: "aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223",
+        sizeBytes: 1_280_835_840,
+        license: "Apache 2.0",
+        source: "Hugging Face (Unsloth, modèle Qwen)"
+    )
+
+    /// Standard, Avancé, then the first standard brain (still used where it is installed).
+    static let catalog: [JarvisLocalModel] = [.qwen35_2B, .qwen3Instruct4B, .qwen25Instruct1_5B]
     static let selectionKey = "JarvisXR.brainModel"
 
-    /// The brain chosen in Settings: the standard 1.5B model unless « Avancé » was picked.
+    /// The brain chosen in Settings. Never chosen: Qwen3.5 2B, or Qwen2.5 1.5B where only the
+    /// latter is installed (it keeps answering until the new one is downloaded).
     static var selected: JarvisLocalModel {
         get {
             let identifier = UserDefaults.standard.string(forKey: selectionKey)
-            return catalog.first { $0.identifier == identifier } ?? .qwen25Instruct1_5B
+            if let chosen = catalog.first(where: { $0.identifier == identifier }) { return chosen }
+            if JarvisModelDownloader.legacy.isInstalled, !JarvisModelDownloader.standard.isInstalled { return .qwen25Instruct1_5B }
+            return .qwen35_2B
         }
         set {
             UserDefaults.standard.set(newValue.identifier, forKey: selectionKey)
@@ -62,6 +80,10 @@ struct JarvisLocalModel: Equatable {
     }
 
     var isAdvanced: Bool { self == .qwen3Instruct4B }
+    /// Superseded by Qwen3.5 2B: Settings offers the new one.
+    var isLegacy: Bool { self == .qwen25Instruct1_5B }
+    /// Qwen3.5 models think aloud unless told otherwise (an empty <think> block).
+    var thinks: Bool { identifier.hasPrefix("qwen3.5") }
 
     /// Free memory needed before loading: the mapped file, the conversation cache (2,048
     /// tokens) and the work buffers.
@@ -150,7 +172,11 @@ enum JarvisChatPrompt {
         return kept
     }
 
-    static func chatML(system: String, history: [JarvisChatTurn], question: String, characterBudget: Int = defaultCharacterBudget) -> String {
+    /// `skipsThinking`: a model that thinks aloud (Qwen3.5) answers at once, after an empty
+    /// <think> block, as its own template does when thinking is off: a spoken answer cannot
+    /// wait for a long reflection on a phone.
+    static func chatML(system: String, history: [JarvisChatTurn], question: String, characterBudget: Int = defaultCharacterBudget,
+                       skipsThinking: Bool = false) -> String {
         let cleanQuestion = boundedQuestion(question)
         let turns = recentTurns(history, question: cleanQuestion, system: system, characterBudget: characterBudget)
         var prompt = "<|im_start|>system\n\(sanitize(system))<|im_end|>\n"
@@ -159,7 +185,20 @@ enum JarvisChatPrompt {
             prompt += "<|im_start|>assistant\n\(sanitize(turn.assistant))<|im_end|>\n"
         }
         prompt += "<|im_start|>user\n\(cleanQuestion)<|im_end|>\n<|im_start|>assistant\n"
+        if skipsThinking { prompt += "<think>\n\n</think>\n\n" }
         return prompt
+    }
+
+    /// Words the answer may use: a short question gets a short answer, an explanation the
+    /// room it needs (the PC does the same with its own budgets).
+    static func answerBudget(for question: String) -> Int {
+        let folded = question.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "fr_FR")).lowercased()
+        let words = question.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).count
+        let asksDepth = ["explique", "pourquoi", "comment fonctionne", "compare", "detaille", "en detail", "raconte", "resume", "demontre", "analyse"]
+            .contains { folded.contains($0) }
+        if words > 25 || asksDepth { return 384 }
+        if words <= 6 { return 160 }
+        return 256
     }
 }
 
@@ -527,6 +566,8 @@ final class JarvisLocalBrain {
     /// The model in use: the one chosen in Settings, unless a test fixed it.
     var model: JarvisLocalModel { fixedDownloader?.model ?? fixedModel ?? JarvisLocalModel.selected }
     let maxAnswerTokens = 256
+    /// Budget of the next answer (JarvisChatPrompt.answerBudget), set on the main queue.
+    private var nextAnswerBudget = 256
     private var downloader: JarvisModelDownloader { fixedDownloader ?? JarvisModelDownloader.downloader(for: model) }
     private let queue = DispatchQueue(label: "jarvis.local-brain", qos: .userInitiated)
     private var activeTurn: JarvisReasoningTurn?
@@ -744,7 +785,8 @@ final class JarvisLocalBrain {
         // The first name and the notes the person dictated (« Souviens-toi que… ») let the
         // brain answer « Qu'est-ce que je bois le matin ? »; everything stays on the iPhone.
         let system = JarvisChatPrompt.systemPrompt(now: now, context: conversation.brainContextLines() + profile.brainContextLines(memory: memory) + JarvisKnowledgeStore.shared.contextLines(for: question), question: question)
-        let prompt = JarvisChatPrompt.chatML(system: system, history: conversation.recentTurns, question: question)
+        let prompt = JarvisChatPrompt.chatML(system: system, history: conversation.recentTurns, question: question, skipsThinking: model.thinks)
+        nextAnswerBudget = JarvisChatPrompt.answerBudget(for: question)
         let interruptions = conversation.interruptions
         generate(prompt: prompt, turn: turn, onPartial: onPartial) { result in
             guard turn.isActive else { return }
@@ -813,7 +855,7 @@ final class JarvisLocalBrain {
         #if canImport(llama)
         let path = downloader.modelFileURL.path
         let requiredMemory = model.requiredMemoryBytes
-        let maxTokens = maxAnswerTokens
+        let maxTokens = nextAnswerBudget
         queue.async { [weak self] in
             guard let self, turn.isActive else { return }
             var loadSeconds: Double?
@@ -845,12 +887,12 @@ final class JarvisLocalBrain {
                         let now = Date()
                         guard now.timeIntervalSince(lastPublished) > 0.15 else { return }
                         lastPublished = now
-                        let cleaned = JarvisAnswerCleaner.clean(partial)
+                        let cleaned = JarvisAnswerCleaner.clean(partial, maxCharacters: maxTokens * 5)
                         DispatchQueue.main.async { if turn.isActive { onPartial(cleaned) } }
                     }
                 )
                 let seconds = Date().timeIntervalSince(start)
-                let answer = JarvisAnswerCleaner.clean(output.text)
+                let answer = JarvisAnswerCleaner.clean(output.text, maxCharacters: maxTokens * 5)
                 DispatchQueue.main.async {
                     guard turn.isActive else { return }
                     if let loadSeconds { self.measurement.loadSeconds = loadSeconds }

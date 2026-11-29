@@ -443,12 +443,12 @@ final class JarvisSettingsViewController: UIViewController {
         brainExplanationLabel.accessibilityIdentifier = "jarvis.settings.brain.explanation"
         stackView.addArrangedSubview(brainExplanationLabel)
 
-        let standard = JarvisLocalModel.qwen25Instruct1_5B
+        let standard = JarvisLocalModel.qwen35_2B
         let advanced = JarvisLocalModel.qwen3Instruct4B
         configureSegmented(brainModelControl, identifier: "jarvis.settings.brain.model", action: #selector(brainModelChanged))
         stackView.addArrangedSubview(settingPanel(
             title: "Cerveau",
-            detail: "Standard : \(standard.displayName), \(standard.sizeDescription), rapide. Avancé : \(advanced.displayName), \(advanced.sizeDescription), bien meilleur en raisonnement et en maths, plus lent ; il lui faut environ \(JarvisLocalModel.gigabytes(advanced.requiredMemoryBytes)) de mémoire libre.",
+            detail: "Standard : \(standard.displayName), \(standard.sizeDescription), rapide, bien plus capable que l'ancien cerveau standard. Avancé : \(advanced.displayName), \(advanced.sizeDescription), bien meilleur en raisonnement et en maths, plus lent ; il lui faut environ \(JarvisLocalModel.gigabytes(advanced.requiredMemoryBytes)) de mémoire libre.",
             control: brainModelControl
         ))
 
@@ -500,6 +500,10 @@ final class JarvisSettingsViewController: UIViewController {
         } else if downloader.isDownloading {
             title = "Annuler le téléchargement"
             brainActionButton?.isEnabled = true
+        } else if model.isLegacy {
+            // The first standard brain still answers; the new one is one touch away.
+            title = "Installer le nouveau cerveau : \(JarvisLocalModel.qwen35_2B.displayName) (\(JarvisLocalModel.qwen35_2B.sizeDescription))"
+            brainActionButton?.isEnabled = true
         } else if downloader.isInstalled {
             title = "Supprimer le cerveau (\(brain.model.sizeDescription))"
             brainActionButton?.isEnabled = true
@@ -523,13 +527,19 @@ final class JarvisSettingsViewController: UIViewController {
             refreshBrainSection()
             return
         }
-        JarvisLocalModel.selected = brainModelControl.selectedSegmentIndex == 1 ? .qwen3Instruct4B : .qwen25Instruct1_5B
+        JarvisLocalModel.selected = brainModelControl.selectedSegmentIndex == 1 ? .qwen3Instruct4B : .qwen35_2B
         JarvisLocalBrain.shared.unloadIfIdle()
         NotificationCenter.default.post(name: .jarvisLocalBrainStateChanged, object: nil)
         refreshBrainSection()
     }
 
     @objc private func brainActionTapped() {
+        if JarvisLocalBrain.shared.model.isLegacy, !JarvisModelDownloader.isAnyDownloading {
+            // Qwen2.5 1.5B keeps answering until Qwen3.5 2B is installed (JarvisLocalModel.selected).
+            JarvisLocalModel.selected = .qwen35_2B
+            JarvisLocalBrain.shared.unloadIfIdle()
+            NotificationCenter.default.post(name: .jarvisLocalBrainStateChanged, object: nil)
+        }
         let downloader = JarvisModelDownloader.shared
         let model = JarvisLocalBrain.shared.model
         if downloader.isDownloading {

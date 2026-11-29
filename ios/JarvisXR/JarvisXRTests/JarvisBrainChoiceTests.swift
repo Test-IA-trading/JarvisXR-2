@@ -27,7 +27,7 @@ final class JarvisBrainChoiceTests: XCTestCase {
     }
 
     func testBothBrainsArePinnedApacheFilesOnHuggingFace() {
-        XCTAssertEqual(JarvisLocalModel.catalog, [.qwen25Instruct1_5B, .qwen3Instruct4B])
+        XCTAssertEqual(JarvisLocalModel.catalog, [.qwen35_2B, .qwen3Instruct4B, .qwen25Instruct1_5B])
         for model in JarvisLocalModel.catalog {
             XCTAssertEqual(model.downloadURL.scheme, "https", model.identifier)
             XCTAssertEqual(model.downloadURL.host, "huggingface.co", model.identifier)
@@ -47,7 +47,7 @@ final class JarvisBrainChoiceTests: XCTestCase {
 
     func testTheStandardBrainIsTheDefaultAndTheChoiceIsFollowed() {
         UserDefaults.standard.removeObject(forKey: JarvisLocalModel.selectionKey)
-        XCTAssertEqual(JarvisLocalModel.selected, .qwen25Instruct1_5B)
+        XCTAssertEqual(JarvisLocalModel.selected, .qwen35_2B, "Qwen3.5 2B is the standard brain where Qwen2.5 1.5B is not installed")
         XCTAssertTrue(JarvisModelDownloader.shared === JarvisModelDownloader.standard)
 
         JarvisLocalModel.selected = .qwen3Instruct4B
@@ -56,8 +56,28 @@ final class JarvisBrainChoiceTests: XCTestCase {
         XCTAssertEqual(JarvisModelDownloader.shared.model, .qwen3Instruct4B)
         XCTAssertEqual(JarvisLocalBrain().model, .qwen3Instruct4B)
 
-        JarvisLocalModel.selected = .qwen25Instruct1_5B
+        JarvisLocalModel.selected = .qwen35_2B
         XCTAssertTrue(JarvisModelDownloader.shared === JarvisModelDownloader.standard)
+        JarvisLocalModel.selected = .qwen25Instruct1_5B
+        XCTAssertTrue(JarvisModelDownloader.shared === JarvisModelDownloader.legacy, "the first standard brain keeps its own file")
+        XCTAssertTrue(JarvisLocalModel.selected.isLegacy)
+        UserDefaults.standard.removeObject(forKey: JarvisLocalModel.selectionKey)
+    }
+
+    func testQwen35AnswersWithoutThinkingAloud() {
+        XCTAssertTrue(JarvisLocalModel.qwen35_2B.thinks)
+        XCTAssertFalse(JarvisLocalModel.qwen3Instruct4B.thinks)
+        XCTAssertEqual(JarvisLocalModel.qwen35_2B.sizeDescription, "1,3 Go")
+        let prompt = JarvisChatPrompt.chatML(system: "S", history: [], question: "Bonjour", skipsThinking: true)
+        XCTAssertTrue(prompt.hasSuffix("<|im_start|>assistant\n<think>\n\n</think>\n\n"), "an empty reflection, as the model's own template without thinking")
+        XCTAssertTrue(JarvisChatPrompt.chatML(system: "S", history: [], question: "Bonjour").hasSuffix("<|im_start|>assistant\n"))
+    }
+
+    func testTheAnswerLengthFollowsTheQuestion() {
+        XCTAssertEqual(JarvisChatPrompt.answerBudget(for: "Quelle heure est-il ?"), 160)
+        XCTAssertEqual(JarvisChatPrompt.answerBudget(for: "Quel est le plus long fleuve de France et sa longueur ?"), 256)
+        XCTAssertEqual(JarvisChatPrompt.answerBudget(for: "Explique-moi comment fonctionne la photosynthèse"), 384)
+        XCTAssertLessThan(JarvisChatPrompt.answerBudget(for: "Pourquoi le ciel est bleu ?") + 1_600, 2_048, "the prompt keeps its room in the context")
     }
 
     func testAFixedDownloaderDecidesTheModel() {
