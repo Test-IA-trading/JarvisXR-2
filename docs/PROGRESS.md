@@ -34,6 +34,7 @@ La branche `feature/cerveau-orchestration` poursuit le travail depuis `825c68b`.
 ## Journal
 ### 29 novembre 2026 — premier essai iPhone de la refonte (préversion 12)
 - Retour du propriétaire : **écoute nettement meilleure**, **la mémoire se souvient** ; la voix −2 demi-tons est moins bonne que l'ancienne (rétablie à +1,5) ; **une question répétée ne répondait pas plus vite** : une réponse mémorisée était dite d'un bloc par la voix de Jarvis, synthétisée en entier avant le premier son ; elle est maintenant rendue phrase par phrase, et les questions personnelles sont redites tout de suite pendant 30 min si la mémoire n'a pas changé. Demande : augmenter la capacité de l'IA de l'iPhone (lot I).
+- Préversion `v2.0.0-preversion.13` publiée depuis `ecbff16` (CI 46307407223 verte) : `JarvisXR-v13-ecbff16-NON-SIGNEE.ipa`, 26 029 124 octets, SHA-256 `e1762c44…`, téléchargement anonyme vérifié, copie et `LISEZMOI-v13.txt` dans OneDrive. Non essayée sur iPhone.
 ### 27 novembre 2026 — audit et lots A, B
 - Synchronisation : `develop` (f129643) fusionné dans la branche de travail sans conflit ; travaux locaux intacts.
 - Audit (code lu, pas d'essai sur appareil) :
