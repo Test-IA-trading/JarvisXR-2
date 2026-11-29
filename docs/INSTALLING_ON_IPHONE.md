@@ -12,17 +12,17 @@ JARVIS XR is distributed as an unsigned IPA for personal sideload testing. The I
 
 ## Download
 
-1. Open the repository [Releases](https://github.com/Amrik-Majumdar/JarvisXR/releases).
+1. Open the repository [Releases](https://github.com/Test-IA-trading/JarvisXR-2/releases).
 2. Select the newest prerelease.
-3. Download `JarvisXR-unsigned.ipa`.
-4. Confirm the release and asset belong to `Amrik-Majumdar/JarvisXR`.
+3. Download the unsigned IPA attached to that release. [Download the tested v12 IPA](https://github.com/Test-IA-trading/JarvisXR-2/releases/download/v2.0.0-preversion.12/JarvisXR-v12-cerveau-5f1c781-NON-SIGNEE.ipa).
+4. Confirm the release and asset belong to `Test-IA-trading/JarvisXR-2`.
 
 ## Windows With AltServer or Sideloadly
 
 1. Install the chosen sideloading tool and its required Apple device drivers.
 2. Connect and unlock the iPhone by USB.
 3. Tap **Trust This Computer** if prompted.
-4. Select `JarvisXR-unsigned.ipa`.
+4. Select the IPA downloaded from the release.
 5. Complete signing with an Apple ID intended for sideload testing.
 6. Start the installation.
 7. On iPhone, approve the developer profile if iOS requests it.

@@ -34,6 +34,8 @@ Le banc `python -X utf8 pc/benchmark_brain.py` utilise le modèle Ollama install
 
 Un passage par version avec `qwen3:30b-a3b-instruct-2507-q4_K_M`. Le second passage a réutilisé le modèle déjà chargé. Cette série sert à détecter des erreurs de contenu. Une comparaison de latence demande des répétitions à froid et à chaud.
 
+Sur la révision `5f1c781`, trois répétitions du banc PC à chaud ont donné neuf réponses conformes aux critères ci-dessus. Selon le cas, le premier fragment est apparu entre 0,558 et 1,488 s. Les 188 tests pytest Windows, la compilation iPhoneOS, les tests unitaires Swift et les tests d’interface sur simulateur ont réussi. [Résultats CI](https://github.com/Test-IA-trading/JarvisXR-2/actions/runs/46201318875).
+
 ### Recette iPhone 14 Pro à exécuter
 
 Utiliser des notes fictives, enregistrer la version de l’app, d’iOS et du modèle, puis répéter chaque séquence dix fois dans les mêmes conditions.
