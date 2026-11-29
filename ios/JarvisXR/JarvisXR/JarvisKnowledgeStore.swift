@@ -113,6 +113,8 @@ final class JarvisKnowledgeStore {
 
     @discardableResult
     private func save(_ note: Note) -> Bool {
+        // What Jarvis knows changed: the answers of this session are not said again as they are.
+        if Self.durableKinds.contains(note.kind) { memoryVersion += 1 }
         do {
             try Self.render(note).write(to: url(for: note), atomically: true, encoding: .utf8)
             return true
@@ -120,6 +122,7 @@ final class JarvisKnowledgeStore {
     }
 
     private func remove(_ note: Note) {
+        if Self.durableKinds.contains(note.kind) { memoryVersion += 1 }
         byID[note.id] = nil
         try? FileManager.default.removeItem(at: url(for: note))
     }
@@ -454,33 +457,80 @@ final class JarvisKnowledgeStore {
         words(of: question).subtracting(requestWords).sorted().joined(separator: " ")
     }
 
-    static func isReusable(_ question: String) -> Bool {
+    /// Lowercase, no accents, punctuation as spaces, a space at both ends (« … mon … » tests).
+    private static func paddedFold(_ question: String) -> String {
         var folded = fold(question).folded
         for mark in ["-", "?", "!", ",", ".", ";", ":", "«", "»"] { folded = folded.replacingOccurrences(of: mark, with: " ") }
-        folded = " " + folded + " "
+        return " " + folded + " "
+    }
+
+    static func isReusable(_ question: String) -> Bool {
+        let folded = paddedFold(question)
         guard question.count >= 12, !JarvisMemoryRules.volatile.contains(where: { folded.contains($0) }),
               !personalOrContextual.contains(where: { folded.contains($0) }) else { return false }
         return !words(of: question).subtracting(requestWords).subtracting(interrogatives).isEmpty
     }
 
+    // MARK: Answers of this session (a personal question asked again, §8.3)
+
+    /// What ties a question to the conversation or the moment: never reused, even briefly.
+    static let contextualOnly = [
+        " ca ", " cela", " ceci", " celui", " celle", " ceux", " autre", " le premier", " la premiere", " le deuxieme", " le second",
+        " le dernier", " la derniere", " hier", " recemment", " dernierement", " ici", " encore", " plus simple", " plus court",
+        " en anglais", " resume", " traduis", " continue", " reprends",
+    ]
+    /// A personal question (« Qu'est-ce que je bois le matin ? ») is said again at once for 30
+    /// minutes, in memory only, as long as what Jarvis knows has not changed.
+    static let sessionLifetime: TimeInterval = 30 * 60
+    private var sessionAnswers: [String: (text: String, at: Date, version: Int)] = [:]
+    /// Changes with every durable memory written or removed (`save`, `remove`), under `lock`.
+    private var memoryVersion = 0
+
+    static func isBrieflyReusable(_ question: String) -> Bool {
+        let folded = paddedFold(question)
+        guard question.count >= 8, !JarvisMemoryRules.volatile.contains(where: { folded.contains($0) }),
+              !contextualOnly.contains(where: { folded.contains($0) }) else { return false }
+        return !words(of: question).subtracting(requestWords).subtracting(interrogatives).isEmpty
+    }
+
+    private static func sessionNote(_ text: String, at date: Date, question: String) -> Note {
+        let stampText = stamp.string(from: date)
+        return Note(id: "session", kind: "reponse", text: text, created: stampText, updated: stampText, source: "cette conversation",
+                    question: question, verification: "session")
+    }
+
     /// The answer kept for the same question, still valid (nil for what changes quickly).
-    func keptAnswer(for question: String) -> Note? {
-        guard Self.isReusable(question) else { return nil }
+    func keptAnswer(for question: String, now: Date = Date()) -> Note? {
         let key = Self.questionKey(question)
+        guard Self.isReusable(question) else {
+            guard Self.isBrieflyReusable(question) else { return nil }
+            lock.lock()
+            defer { lock.unlock() }
+            guard let kept = sessionAnswers[key], kept.version == memoryVersion,
+                  now.timeIntervalSince(kept.at) < Self.sessionLifetime else { return nil }
+            return Self.sessionNote(kept.text, at: kept.at, question: question)
+        }
         lock.lock()
         defer { lock.unlock() }
-        let now = Date()
         return byID.values.filter { $0.kind == "reponse" && !Self.isExpired($0, now: now) }
             .sorted { $0.updated > $1.updated }
             .first { Self.questionKey($0.question ?? "") == key }
     }
 
     /// Keeps the answer to an open question so the same question is answered at once next
-    /// time; `verified`: it comes from a source (Wikipédia…), kept 30 days, otherwise 7.
+    /// time; `verified`: it comes from a source (Wikipédia…), kept 30 days, otherwise 7. A
+    /// personal question is kept for this session only (`sessionLifetime`).
     @discardableResult
     func keepAnswer(question: String, answer: String, source: String, verified: Bool, now: Date = Date()) -> Note? {
         let clean = answer.split(whereSeparator: \.isWhitespace).joined(separator: " ")
-        guard Self.isReusable(question), clean.count >= 20, clean.count <= 1_500 else { return nil }
+        guard clean.count >= 20, clean.count <= 1_500 else { return nil }
+        guard Self.isReusable(question) else {
+            guard Self.isBrieflyReusable(question) else { return nil }
+            lock.lock()
+            defer { lock.unlock() }
+            sessionAnswers[Self.questionKey(question)] = (clean, now, memoryVersion)
+            return Self.sessionNote(clean, at: now, question: question)
+        }
         let key = Self.questionKey(question)
         let days = verified ? Double(JarvisMemoryRules.answerLifetimeDays) : 7
         let stampText = Self.stamp.string(from: now)
@@ -501,6 +551,7 @@ final class JarvisKnowledgeStore {
 
     /// Where a kept answer comes from, for the screen (§8.4: provenance, date, verification).
     static func provenance(of note: Note) -> String {
+        if note.verification == "session" { return "Réponse déjà donnée dans cette conversation, ma mémoire n'a pas changé depuis." }
         let how = note.verification == "source" ? "vérifiée (\(note.source))" : "écrite par \(note.source), non vérifiée"
         return "Réponse mémorisée le \(day(note.updated)), \(how)."
     }
@@ -564,6 +615,7 @@ final class JarvisKnowledgeStore {
         for note in Array(byID.values) { remove(note) }
         wordCache = [:]
         meaningCache = [:]
+        sessionAnswers = [:]
         deletedIDs = []
         defaults.set(deletedIDs, forKey: deletedKey)
         return count

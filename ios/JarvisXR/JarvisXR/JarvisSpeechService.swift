@@ -392,6 +392,37 @@ final class JarvisSpeechService: NSObject, AVSpeechSynthesizerDelegate, @uncheck
         let generation = duplexGeneration
         duplexActive = true
         duplexIsStream = stream
+        // A whole reply is rendered sentence by sentence by Jarvis's own voices, in order: the
+        // first sentence is heard as soon as it is ready instead of after the whole text (a kept
+        // answer, said at once, is then really faster to hear, §8.3).
+        let ownVoice = JarvisLocalVoice.shared.isUsable || JarvisPCVoice.shared.isUsable
+        let pieces = Self.spokenPieces(of: text, stream: stream, ownVoice: ownVoice)
+        for piece in pieces {
+            renderThroughConversationAudio(piece, utterance: pieces.count == 1 ? utterance : makeUtterance(piece, profile: profile), generation: generation)
+        }
+        // A voice that renders nothing: the synthesizer says the text instead.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+            guard let self, self.duplexGeneration == generation, self.duplexActive, !self.duplexStarted else { return }
+            self.stopConversationVoice(reportFinish: false)
+            self.activateAudioSession()
+            let fallback = self.makeUtterance(self.currentReplyText.isEmpty ? text : self.currentReplyText, profile: self.profile)
+            self.replyUtterances = [fallback]
+            self.synthesizer.speak(fallback)
+        }
+        return true
+    }
+
+    /// What is rendered at a time: a streamed sentence as it comes, a whole reply cut into its
+    /// sentences for Jarvis's own voices (the system voice already plays as it renders).
+    static func spokenPieces(of text: String, stream: Bool, ownVoice: Bool) -> [String] {
+        guard !stream, ownVoice else { return [text] }
+        var streamer = JarvisSentenceStreamer()
+        let sentences = streamer.newSentences(in: text, final: true)
+        return sentences.isEmpty ? [text] : sentences
+    }
+
+    /// One piece of a reply rendered and queued after the others in the conversation audio.
+    private func renderThroughConversationAudio(_ text: String, utterance: AVSpeechUtterance, generation: Int) {
         duplexRendering += 1
         let playback = JarvisSentencePlayback(text: text, reply: spokenReply.generation)
         // Jarvis's voice (Piper « pierre »), made on the iPhone or else on the PC, played in
@@ -415,16 +446,6 @@ final class JarvisSpeechService: NSObject, AVSpeechSynthesizerDelegate, @uncheck
         } else {
             renderWithSystemVoice(utterance, generation: generation, playback: playback)
         }
-        // A voice that renders nothing: the synthesizer says the text instead.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
-            guard let self, self.duplexGeneration == generation, self.duplexActive, !self.duplexStarted else { return }
-            self.stopConversationVoice(reportFinish: false)
-            self.activateAudioSession()
-            let fallback = self.makeUtterance(self.currentReplyText.isEmpty ? text : self.currentReplyText, profile: self.profile)
-            self.replyUtterances = [fallback]
-            self.synthesizer.speak(fallback)
-        }
-        return true
     }
 
     /// The iPhone's own voice, rendered into buffers for the conversation audio.

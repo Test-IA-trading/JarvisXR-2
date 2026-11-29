@@ -48,10 +48,17 @@ final class JarvisListeningEngineTests: XCTestCase {
     func testTheMicrophoneIsConvertedToTheRecognizersFormat() {
         let converter = JarvisAudioFormatConverter()
         let target = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16_000, channels: 1, interleaved: true)!
-        let converted = converter.convert(tone(frames: 4_800, rate: 48_000), to: target)
-        XCTAssertNotNil(converted)
-        XCTAssertEqual(converted?.format.sampleRate, 16_000)
-        XCTAssertEqual(Double(converted?.frameLength ?? 0), 1_600, accuracy: 64)
+        // A stream of microphone buffers: the converter's filter keeps a few milliseconds from
+        // one buffer to the next (1 365 frames out of 1 600 for the first one in the CI), so
+        // the whole stream, not one buffer, comes out at a third of the frames.
+        var total: AVAudioFrameCount = 0
+        for _ in 0..<10 {
+            let converted = converter.convert(tone(frames: 4_800, rate: 48_000), to: target)
+            XCTAssertNotNil(converted)
+            XCTAssertEqual(converted?.format.sampleRate, 16_000)
+            total += converted?.frameLength ?? 0
+        }
+        XCTAssertEqual(Double(total), 16_000, accuracy: 400, "at most ~25 ms held in the filter")
         // The same format comes back as it is.
         let same = tone(frames: 160, rate: 16_000)
         XCTAssertTrue(converter.convert(same, to: same.format) === same)

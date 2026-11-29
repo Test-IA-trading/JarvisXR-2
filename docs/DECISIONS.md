@@ -32,7 +32,9 @@ Format : date, statut, problème, alternatives, sources, mesures, choix et justi
 ### D5 · Caméra mise de côté (27 novembre 2026, appliquée, réversible)
 - `JarvisFeatures.cameraEnabled = false` : commandes visuelles, cube AR et accueil Vision ne démarrent plus ; le code, le modèle et les preuves visuelles de la CI restent. Audit : aucun traitement visuel n'était actif au repos ; le gain attendu est l'absence de démarrage accidentel, pas une baisse de consommation au repos. Retour : remettre `true`.
 
-### D6 · Voix plus grave (27 novembre 2026, appliquée, réglable)
+### D6 · Voix plus grave (27 novembre 2026, **annulée le 29 novembre** à la demande du propriétaire)
+- Essai sur iPhone du 29 novembre : le propriétaire préfère nettement l'ancienne voix. Retour au +1,5 demi-ton (iPhone : nouvelle clé `JarvisXR.localVoicePitch.v2`, qui oublie aussi un −2 réglé à la voix ; PC : `voice_pitch_semitones = 1.5`). Les commandes « voix plus grave / plus aiguë / voix normale » restent, « voix normale » ramène à +1,5. La décision §23 (voix plus grave) cède devant ce choix explicite de l'utilisateur.
+- Texte d'origine :
 - Voix « pierre » jouée à −2 demi-tons au lieu de +1,5 (même débit), réglable à la voix d'un demi-ton entre −5 et +3 (« voix plus grave », « plus aiguë », « voix normale »). Défaut du PC aligné (`voice_pitch_semitones = -2.0`) ; un `settings.json` du PC existant garde sa valeur.
 
 ### D8 · Écoute d'iOS 26 en option (29 novembre 2026, écrite, à comparer sur iPhone)

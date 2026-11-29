@@ -136,6 +136,31 @@ final class JarvisMemoryVoiceTests: XCTestCase {
         XCTAssertNil(store.keptAnswer(for: "Qui a écrit Les Misérables ?"), "an answer not verified is reused 7 days at most")
     }
 
+    func testAPersonalQuestionAskedAgainIsAnsweredAtOnceUntilTheMemoryChanges() {
+        let (store, _, _) = freshStore()
+        let answer = "Vous buvez un café noir chaque matin, Monsieur."
+        let now = Date()
+        XCTAssertNotNil(store.keepAnswer(question: "Qu'est-ce que je bois le matin ?", answer: answer, source: "test", verified: false, now: now))
+        XCTAssertEqual(store.keptAnswer(for: "Qu'est-ce que je bois le matin ?", now: now.addingTimeInterval(60))?.text, answer)
+        XCTAssertTrue(JarvisKnowledgeStore.provenance(of: store.keptAnswer(for: "Qu'est-ce que je bois le matin ?", now: now)!).contains("cette conversation"))
+        XCTAssertNil(store.keptAnswer(for: "Qu'est-ce que je bois le matin ?", now: now.addingTimeInterval(31 * 60)), "30 minutes at most")
+        XCTAssertTrue(store.notes.filter { $0.kind == "reponse" }.isEmpty, "never written in the memory folder")
+        // What Jarvis knows changes: the answer is thought again.
+        store.keepAnswer(question: "Qu'est-ce que je bois le matin ?", answer: answer, source: "test", verified: false, now: now)
+        store.learn(said: "J'aime le thé vert")
+        XCTAssertNil(store.keptAnswer(for: "Qu'est-ce que je bois le matin ?", now: now))
+        // Still never for the moment or the conversation.
+        XCTAssertNil(store.keepAnswer(question: "Et celui d'avant, je l'aimais ?", answer: answer, source: "test", verified: false))
+    }
+
+    func testAWholeReplyIsSaidSentenceBySentenceByJarvissOwnVoice() {
+        let text = "La photosynthèse fabrique des sucres. Elle utilise la lumière. Les plantes rejettent de l'oxygène."
+        XCTAssertEqual(JarvisSpeechService.spokenPieces(of: text, stream: false, ownVoice: true).count, 3, "the first sentence is heard without waiting for the others")
+        XCTAssertEqual(JarvisSpeechService.spokenPieces(of: text, stream: true, ownVoice: true), [text], "a streamed sentence stays whole")
+        XCTAssertEqual(JarvisSpeechService.spokenPieces(of: text, stream: false, ownVoice: false), [text], "the system voice plays as it renders")
+        XCTAssertEqual(JarvisSpeechService.spokenPieces(of: "Midi", stream: false, ownVoice: true), ["Midi"])
+    }
+
     func testTheMemoryIsFoundUnderAnotherWording() {
         let (store, _, _) = freshStore()
         store.learn(said: "J'habite à Lyon")

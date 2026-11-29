@@ -20,11 +20,13 @@ final class JarvisLocalVoice {
         set { UserDefaults.standard.set(newValue, forKey: enabledKey) }
     }
 
-    static let pitchKey = "JarvisXR.localVoicePitch"
-    static let defaultPitch = -2.0
-    /// The pitch the voice is played at, in semitones. The package's +1,5 sounded too high
-    /// and young to the owner (docs/VISION_JARVIS.md §23): −2 by default, deeper and more
-    /// mature, at the same pace; « voix plus grave » / « plus aiguë » move it by one, −5 to +3.
+    /// A new key: the −2 tried on 27 November is forgotten, even when it was set by voice.
+    static let pitchKey = "JarvisXR.localVoicePitch.v2"
+    static let defaultPitch = 1.5
+    /// The pitch the voice is played at, in semitones. +1,5 is the voice the owner chose
+    /// (« réglée au plus près »); the deeper −2 of the refonte was heard on the iPhone on
+    /// 29 November and the owner asked for this one back (docs/DECISIONS.md D6). « voix plus
+    /// grave » / « plus aiguë » move it by one, −5 to +3; « voix normale » comes back here.
     static var pitchSemitones: Double {
         get { UserDefaults.standard.object(forKey: pitchKey) == nil ? defaultPitch : UserDefaults.standard.double(forKey: pitchKey) }
         set { UserDefaults.standard.set(min(max(newValue, -5), 3), forKey: pitchKey) }
