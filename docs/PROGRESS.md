@@ -33,6 +33,9 @@ La branche `feature/cerveau-orchestration` poursuit le travail depuis `825c68b`.
 | I · Modèle local | Cerveau Standard → Qwen3.5 2B, réflexion coupée, réponses à longueur adaptée (DECISIONS D7) | Écrit ; CI à passer ; à essayer sur iPhone |
 
 ## Journal
+### 1er décembre 2026 — préversion 14
+- `v2.0.0-preversion.14` publiée depuis `c0a81e5` (CI 46522321568 verte) : `JarvisXR-v14-c0a81e5-NON-SIGNEE.ipa`, 26 055 264 octets, SHA-256 `fe4c9330…`, téléchargement anonyme vérifié, copie et `LISEZMOI-v14.txt` dans OneDrive. Non essayée sur iPhone.
+
 ### 30 novembre 2026 — essai de la préversion 13
 - Retour : après l'installation de Qwen3.5 2B, Jarvis n'entend presque plus rien et n'a plus sa voix. Cause la plus probable (lue dans le code, non mesurée) : chargement du modèle à l'ouverture du micro, en concurrence avec la reconnaissance d'Apple, puis remplacement de la voix de Jarvis par celle de l'iPhone après 3 s. Corrigé (DECISIONS D2, D7) : rien de lourd pendant l'écoute, 2 fils de calcul, 8 s de patience pour la voix, choix « Ancien » dans Réglages › Cerveau, écoute iOS 26 rendue à l'écoute classique si elle n'écrit rien après 3 s de parole.
 ### 29 novembre 2026 — premier essai iPhone de la refonte (préversion 12)
