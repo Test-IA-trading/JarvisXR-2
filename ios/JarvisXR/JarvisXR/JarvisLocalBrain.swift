@@ -125,6 +125,9 @@ enum JarvisChatPrompt {
             "En dehors de ta mémoire et du contexte ci-dessous, tu n'as accès ni à Internet, ni aux actualités, ni à la météo, ni aux données de l'iPhone.",
             "Pour un fait récent ou qui change souvent (actualités, prix, résultats sportifs), dis que tu ne peux pas le vérifier hors ligne au lieu d'inventer. Si tu n'es pas sûr d'un calcul, dis-le.",
             "Tu ne remplaces ni un médecin, ni un professionnel, ni la vigilance de l'utilisateur pour sa sécurité.",
+            // The model reasons and phrases; the code computes (JarvisCognition, JarvisInlineCalculator).
+            "Les « Faits vérifiés » donnés ci-dessous ont été calculés exactement par Jarvis : utilise-les tels quels, sans refaire le calcul.",
+            "Pour tout autre calcul, n'écris jamais le résultat de tête : écris l'opération entre doubles crochets, et Jarvis la remplace par le résultat exact. Exemple : « Il vous restera [[CALC: 3*12-5]] œufs. »",
         ]
     }()
 
@@ -643,6 +646,14 @@ final class JarvisLocalBrain {
             completion(JarvisResponse(status: .unavailable, spokenResponse: message, displayResponse: message))
             return
         }
+        // What Jarvis can compute exactly comes first (JarvisCognition): a question that asks only
+        // for that result is answered at once, without a model that could get it wrong.
+        let facts = JarvisCognition.verifiedFacts(for: question, previousQuestion: conversation.recentTurns.last?.user, now: now)
+        if let direct = facts.first?.directAnswer {
+            conversation.recordTurn(user: question, assistant: direct)
+            completion(.ok(direct, display: direct + "\n" + facts.map { $0.statement }.joined(separator: "\n"), data: ["reasoning": "verified_fact"]))
+            return
+        }
         // The same question already answered, still valid: said at once from the memory (§8.3),
         // with where the answer came from on the screen.
         if let kept = JarvisKnowledgeStore.shared.keptAnswer(for: question) {
@@ -669,7 +680,7 @@ final class JarvisLocalBrain {
             turn.onCancel { task?.cancel() }
         }, ready: { [weak self] reachable, article in
             self?.answerWithBrains(question, conversation: conversation, profile: profile, memory: memory, pcLink: pcLink, now: now,
-                                   turn: turn, reachable: reachable, article: article, allowCommands: allowCommands && article == nil,
+                                   turn: turn, reachable: reachable, article: article, facts: facts, allowCommands: allowCommands && article == nil,
                                    onPartial: onPartial) { answer in
                 guard turn.finish() else { return }
                 self?.activeTurn = nil
@@ -697,6 +708,7 @@ final class JarvisLocalBrain {
         turn: JarvisReasoningTurn,
         reachable: Bool,
         article: (title: String, extract: String)? = nil,
+        facts: [JarvisVerifiedFact] = [],
         allowCommands: Bool,
         onPartial: @escaping (String) -> Void,
         completion: @escaping (JarvisResponse) -> Void
@@ -710,14 +722,16 @@ final class JarvisLocalBrain {
                 JarvisKnowledgeStore.shared.keepAnswer(question: question, answer: response.spokenResponse, source: "Wikipédia", verified: true)
                 completion(response)
             } else {
-                self?.answerOnDevice(question, turn: turn, conversation: conversation, profile: profile, memory: memory, now: now, onPartial: onPartial, completion: completion)
+                self?.answerOnDevice(question, turn: turn, conversation: conversation, profile: profile, memory: memory, now: now, facts: facts,
+                                     onPartial: onPartial, completion: completion)
             }
         }
         guard reachable, pcLink.isConfigured, pcLink.usesPCBrain else {
             withoutPC()
             return
         }
-        var context = conversation.brainContextLines() + profile.brainContextLines(memory: memory)
+        // The PC's brain gets the same verified facts as the iPhone's, first.
+        var context = JarvisCognition.contextLines(facts) + conversation.brainContextLines() + profile.brainContextLines(memory: memory)
         if let article {
             context.append("Extrait de Wikipédia sur « \(article.title) » : \(JarvisWikipediaAnswer.cleaned(article.extract))")
         }
@@ -737,10 +751,11 @@ final class JarvisLocalBrain {
                     completion(.ok("", display: "", data: ["action": "reroute", "text": command, "question": question], shouldSpeak: false))
                     return
                 }
-                conversation.recordAnswer(user: question, assistant: answer, interruptionsAtRequest: interruptions)
-                JarvisKnowledgeStore.shared.keepAnswer(question: question, answer: answer, source: article == nil ? "Jarvis PC" : "Jarvis PC et Wikipédia",
+                let checkedAnswer = JarvisCognition.checked(answer, against: facts)
+                conversation.recordAnswer(user: question, assistant: checkedAnswer, interruptionsAtRequest: interruptions)
+                JarvisKnowledgeStore.shared.keepAnswer(question: question, answer: checkedAnswer, source: article == nil ? "Jarvis PC" : "Jarvis PC et Wikipédia",
                                                         verified: false)
-                completion(.ok(answer))
+                completion(.ok(checkedAnswer))
             case .failure:
                 if heardFromPC {
                     let message = "La liaison avec Jarvis PC s'est coupée pendant la réponse."
@@ -759,6 +774,7 @@ final class JarvisLocalBrain {
         profile: JarvisUserProfile,
         memory: JarvisMemoryStore,
         now: Date,
+        facts: [JarvisVerifiedFact] = [],
         onPartial: @escaping (String) -> Void,
         completion: @escaping (JarvisResponse) -> Void
     ) {
@@ -775,9 +791,13 @@ final class JarvisLocalBrain {
         case .ready:
             break
         }
-        // The first name and the notes the person dictated (« Souviens-toi que… ») let the
-        // brain answer « Qu'est-ce que je bois le matin ? »; everything stays on the iPhone.
-        let system = JarvisChatPrompt.systemPrompt(now: now, context: conversation.brainContextLines() + profile.brainContextLines(memory: memory) + JarvisKnowledgeStore.shared.contextLines(for: question), question: question)
+        // In order of what counts most (CONVERSATION_NATURELLE): the exact results, the
+        // conversation's facts and corrections, the first name and notes (« Souviens-toi que… »:
+        // « Qu'est-ce que je bois le matin ? »), the notes about the question, the memories.
+        // Everything stays on the iPhone.
+        let context = JarvisCognition.contextLines(facts) + conversation.brainContextLines() + profile.brainContextLines(memory: memory)
+            + JarvisCognition.relevantNoteLines(for: question, memory: memory) + JarvisKnowledgeStore.shared.contextLines(for: question)
+        let system = JarvisChatPrompt.systemPrompt(now: now, context: context, question: question)
         let prompt = JarvisChatPrompt.chatML(system: system, history: conversation.recentTurns, question: question, skipsThinking: model.thinks)
         nextAnswerBudget = JarvisChatPrompt.answerBudget(for: question)
         let interruptions = conversation.interruptions
@@ -785,9 +805,10 @@ final class JarvisLocalBrain {
             guard turn.isActive else { return }
             switch result {
             case .success(let answer):
-                conversation.recordAnswer(user: question, assistant: answer, interruptionsAtRequest: interruptions)
-                JarvisKnowledgeStore.shared.keepAnswer(question: question, answer: answer, source: "le cerveau de l'iPhone", verified: false)
-                completion(.ok(answer))
+                let checkedAnswer = JarvisCognition.checked(answer, against: facts)
+                conversation.recordAnswer(user: question, assistant: checkedAnswer, interruptionsAtRequest: interruptions)
+                JarvisKnowledgeStore.shared.keepAnswer(question: question, answer: checkedAnswer, source: "le cerveau de l'iPhone", verified: false)
+                completion(.ok(checkedAnswer))
             case .failure(let error):
                 completion(JarvisResponse(status: .unavailable, spokenResponse: error.message, displayResponse: error.message))
             }
@@ -846,12 +867,13 @@ final class JarvisLocalBrain {
                         let now = Date()
                         guard now.timeIntervalSince(lastPublished) > 0.15 else { return }
                         lastPublished = now
-                        let cleaned = JarvisAnswerCleaner.clean(partial, maxCharacters: maxTokens * 5)
+                        // The calculator's operations are replaced by their exact results before anything is shown or said.
+                        let cleaned = JarvisAnswerCleaner.clean(JarvisInlineCalculator.resolve(partial, final: false), maxCharacters: maxTokens * 5)
                         DispatchQueue.main.async { if turn.isActive { onPartial(cleaned) } }
                     }
                 )
                 let seconds = Date().timeIntervalSince(start)
-                let answer = JarvisAnswerCleaner.clean(output.text, maxCharacters: maxTokens * 5)
+                let answer = JarvisAnswerCleaner.clean(JarvisInlineCalculator.resolve(output.text, final: true), maxCharacters: maxTokens * 5)
                 DispatchQueue.main.async {
                     guard turn.isActive else { return }
                     if let loadSeconds { self.measurement.loadSeconds = loadSeconds }
