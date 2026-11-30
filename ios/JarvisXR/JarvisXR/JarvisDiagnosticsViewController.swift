@@ -112,7 +112,31 @@ final class JarvisDiagnosticsViewController: UIViewController {
         let voiceOver = UIAccessibility.isVoiceOverRunning ? "running" : "not running"
         let screenAwake = preferences.keepScreenAwakeDuringLiveGuide ? "enabled for active Live Guide" : "disabled"
 
+        let brain = JarvisLocalBrain.shared
+        let knowledge = JarvisKnowledgeStore.shared
+        let inventory = knowledge.inventory()
+        let journal = JarvisConversationJournal.shared
+        let thermalState: String
+        switch ProcessInfo.processInfo.thermalState {
+        case .nominal: thermalState = "normale"
+        case .fair: thermalState = "tiède"
+        case .serious: thermalState = "chaude : réponses raccourcies"
+        case .critical: thermalState = "très chaude : réponses très courtes, cerveau libéré après chaque réponse"
+        @unknown default: thermalState = "inconnue"
+        }
+        let refusals = JarvisCostGuard.lastRefusals
         textView.text = """
+        CERVEAU ET MÉMOIRE
+        Cerveau local : \(brain.statusDescription)
+        Dernière question libre : \(brain.lastRoute)
+        Mesures de la dernière réponse : \(brain.measurementDescription)
+        Mémoire : \(inventory.count) souvenir\(inventory.count > 1 ? "s" : "")\(inventory.words.isEmpty ? "" : " (\(inventory.words))"), \(inventory.kept) réponse\(inventory.kept > 1 ? "s" : "") mémorisée\(inventory.kept > 1 ? "s" : "") ; dernière recherche : \(knowledge.lastConsulted) souvenir\(knowledge.lastConsulted > 1 ? "s" : "") consulté\(knowledge.lastConsulted > 1 ? "s" : "")
+        Conversations gardées : \(journal.isEnabled ? "\(journal.days().count) jour(s)" : "non (désactivé)")
+        Écoute iOS 26 : \(JarvisListeningSettings.usesSpeechAnalyzer ? JarvisSpeechAnalyzerSupport.description : "désactivée")
+        Chaleur de l'iPhone : \(thermalState)
+        Arrêt d'urgence : \(JarvisEmergencyStop.shared.isEngaged ? "ACTIF" : "inactif")
+        Appels refusés par la garde zéro frais : \(refusals.isEmpty ? "aucun" : refusals.joined(separator: ", "))
+
         VISION
         Camera permission: \(camera)
         Active camera: \(snapshot.activeCamera?.rawValue ?? "none")

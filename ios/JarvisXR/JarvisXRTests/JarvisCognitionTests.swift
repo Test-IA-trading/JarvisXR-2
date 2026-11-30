@@ -56,6 +56,30 @@ final class JarvisCognitionTests: XCTestCase {
         XCTAssertTrue(JarvisCognition.contextLines([fact]).first?.contains("Faits vérifiés") == true)
     }
 
+    func testTheSecondAndTheOtherAreFoundInTheListJustSaid() {
+        let proposals = [JarvisChatTurn(user: "Que faire cet après-midi ?", assistant: "Je vous propose trois options : le musée, la balade au parc et le cinéma.")]
+        XCTAssertEqual(JarvisCognition.listedItems(in: proposals[0].assistant), ["le musée", "la balade au parc", "le cinéma"])
+        XCTAssertTrue(JarvisCognition.referenceLines(for: "Et la deuxième ?", history: proposals).first?.contains("« la balade au parc »") == true)
+        let both = JarvisCognition.referenceLines(for: "Compare la dernière à la première", history: proposals)
+        XCTAssertEqual(both.count, 2)
+        XCTAssertTrue(both.joined().contains("« le musée »") && both.joined().contains("« le cinéma »"))
+        let choice = [JarvisChatTurn(user: "Le musée ou la balade ?", assistant: "Le musée tient dans vos quarante-cinq minutes.")]
+        XCTAssertTrue(JarvisCognition.referenceLines(for: "Et l'autre ?", history: choice).first?.contains("Le musée ; la balade") == true)
+        XCTAssertTrue(JarvisCognition.referenceLines(for: "C'est ma première voiture", history: proposals).isEmpty)
+        XCTAssertTrue(JarvisCognition.referenceLines(for: "Et la deuxième ?", history: [JarvisChatTurn(user: "Bonjour", assistant: "Bonjour, Monsieur.")]).isEmpty)
+        XCTAssertTrue(JarvisCognition.listedItems(in: "Le train part à 14:20, le bus à 15:10.").isEmpty, "a time is not a list")
+    }
+
+    func testAHotOrSavingIPhoneWritesShorterAnswers() {
+        XCTAssertEqual(JarvisLocalBrain.adaptedBudget(384, thermal: .nominal, lowPower: false), 384)
+        XCTAssertEqual(JarvisLocalBrain.adaptedBudget(384, thermal: .nominal, lowPower: true), 192)
+        XCTAssertEqual(JarvisLocalBrain.adaptedBudget(384, thermal: .serious, lowPower: false), 160)
+        XCTAssertEqual(JarvisLocalBrain.adaptedBudget(384, thermal: .critical, lowPower: true), 96)
+        XCTAssertEqual(JarvisLocalBrain.adaptedBudget(128, thermal: .serious, lowPower: false), 128, "a short answer stays as it is")
+        XCTAssertTrue(JarvisLocalBrain(downloader: JarvisModelDownloader(model: .qwen35_2B, directory: FileManager.default.temporaryDirectory))
+            .measurementDescription.contains("pas encore"), "Diagnostics never shows a measure that was not taken")
+    }
+
     func testTheBrainIsToldToUseTheFactsAndTheCalculator() {
         let system = JarvisChatPrompt.systemPrompt(now: now, context: [])
         XCTAssertTrue(system.contains("[[CALC:") && system.contains("Faits vérifiés"))

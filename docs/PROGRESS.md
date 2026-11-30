@@ -29,7 +29,7 @@ La branche `feature/cerveau-orchestration` poursuit le travail depuis `825c68b`.
 | F · Voix | −2 demi-tons par défaut, « voix plus grave / plus aiguë / normale » | Écrit ; à écouter sur iPhone |
 | G · Conversation lot 1 | Parole réellement diffusée (CONVERSATION_NATURELLE, lot 1) : `JarvisSpokenReply`, `noteInterruptedTurn`, `recordAnswer` | Écrit (`0ee67e1`), XCTest ajoutés ; CI 46078976615 en cours |
 | H · ASR iOS 26 | `SpeechTranscriber` en option (Réglages › Écoute, désactivé par défaut), repli classique automatique (DECISIONS D8) | Écrit sur `feature/cerveau-orchestration`, XCTest ajoutés ; CI à passer ; comparaison iPhone à faire |
-| J · Cerveau local refondu | Faits exacts avant le modèle, réponse directe si seul le calcul est demandé, vérification après, calculatrice `[[CALC:]]`, notes en rapport (DECISIONS D9) | Écrit, port Python et XCTest ; CI à passer ; à essayer sur iPhone |
+| J · Cerveau local refondu | Faits exacts avant le modèle, réponse directe si seul le calcul est demandé, vérification après, calculatrice `[[CALC:]]`, notes en rapport, références « la deuxième / l'autre », chaleur et batterie, mesures dans Diagnostics (DECISIONS D9) | Première partie verte en CI (`0d598a3`) ; suite écrite, CI à passer ; à essayer sur iPhone |
 | I · Modèle local | Cerveau Standard → Qwen3.5 2B, réflexion coupée, réponses à longueur adaptée (DECISIONS D7) | Écrit ; CI à passer ; à essayer sur iPhone |
 
 ## Journal

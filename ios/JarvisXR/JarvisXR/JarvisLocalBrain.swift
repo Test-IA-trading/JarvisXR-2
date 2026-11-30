@@ -564,6 +564,30 @@ final class JarvisLocalBrain {
     let maxAnswerTokens = 256
     /// Budget of the next answer (JarvisChatPrompt.answerBudget), set on the main queue.
     private var nextAnswerBudget = 256
+    /// How the last open question was answered, for Diagnostics (§25: what was really done).
+    private(set) var lastRoute = "aucune question libre depuis le lancement"
+
+    /// The last answer's measures, in words (Diagnostics; docs/BENCHMARKS.md).
+    var measurementDescription: String {
+        guard measurement.lastTokens > 0 else { return "pas encore de réponse du cerveau de l'iPhone depuis le lancement" }
+        func seconds(_ value: Double) -> String { String(format: "%.1f s", value).replacingOccurrences(of: ".", with: ",") }
+        var parts: [String] = []
+        if let first = measurement.lastFirstTokenSeconds { parts.append("premier mot écrit en \(seconds(first))") }
+        parts.append(String(format: "%.0f jetons/s", measurement.tokensPerSecond))
+        parts.append("\(measurement.lastPromptTokens) jetons de consigne, dont \(measurement.lastReusedTokens) repris du calcul précédent")
+        if let load = measurement.loadSeconds { parts.append("chargement du modèle en \(seconds(load))") }
+        return parts.joined(separator: ", ")
+    }
+
+    /// Under heat or Low Power Mode, shorter answers (docs/VISION_JARVIS.md §20): the iPhone
+    /// stays usable and cools down instead of writing long.
+    static func adaptedBudget(_ budget: Int, thermal: ProcessInfo.ThermalState, lowPower: Bool) -> Int {
+        switch thermal {
+        case .critical: return min(budget, 96)
+        case .serious: return min(budget, 160)
+        default: return lowPower ? min(budget, 192) : budget
+        }
+    }
     private var downloader: JarvisModelDownloader { fixedDownloader ?? JarvisModelDownloader.downloader(for: model) }
     private let queue = DispatchQueue(label: "jarvis.local-brain", qos: .userInitiated)
     private var activeTurn: JarvisReasoningTurn?
@@ -650,6 +674,7 @@ final class JarvisLocalBrain {
         // for that result is answered at once, without a model that could get it wrong.
         let facts = JarvisCognition.verifiedFacts(for: question, previousQuestion: conversation.recentTurns.last?.user, now: now)
         if let direct = facts.first?.directAnswer {
+            lastRoute = "réponse calculée exactement par Jarvis, sans modèle"
             conversation.recordTurn(user: question, assistant: direct)
             completion(.ok(direct, display: direct + "\n" + facts.map { $0.statement }.joined(separator: "\n"), data: ["reasoning": "verified_fact"]))
             return
@@ -657,6 +682,7 @@ final class JarvisLocalBrain {
         // The same question already answered, still valid: said at once from the memory (§8.3),
         // with where the answer came from on the screen.
         if let kept = JarvisKnowledgeStore.shared.keptAnswer(for: question) {
+            lastRoute = "réponse mémorisée redonnée (\(JarvisKnowledgeStore.provenance(of: kept)))"
             conversation.recordTurn(user: question, assistant: kept.text)
             completion(.ok(kept.text, display: kept.text + "\n" + JarvisKnowledgeStore.provenance(of: kept), data: ["memory": "answer_reused"]))
             return
@@ -718,6 +744,7 @@ final class JarvisLocalBrain {
             if let article {
                 // The small brain of the iPhone would embroider: Wikipédia's own words instead.
                 let response = Self.wikipediaResponse(article)
+                self?.lastRoute = "extrait de Wikipédia, sans modèle"
                 conversation.recordTurn(user: question, assistant: response.spokenResponse)
                 JarvisKnowledgeStore.shared.keepAnswer(question: question, answer: response.spokenResponse, source: "Wikipédia", verified: true)
                 completion(response)
@@ -731,7 +758,8 @@ final class JarvisLocalBrain {
             return
         }
         // The PC's brain gets the same verified facts as the iPhone's, first.
-        var context = JarvisCognition.contextLines(facts) + conversation.brainContextLines() + profile.brainContextLines(memory: memory)
+        var context = JarvisCognition.contextLines(facts) + JarvisCognition.referenceLines(for: question, history: conversation.recentTurns)
+            + conversation.brainContextLines() + profile.brainContextLines(memory: memory)
         if let article {
             context.append("Extrait de Wikipédia sur « \(article.title) » : \(JarvisWikipediaAnswer.cleaned(article.extract))")
         }
@@ -752,6 +780,7 @@ final class JarvisLocalBrain {
                     return
                 }
                 let checkedAnswer = JarvisCognition.checked(answer, against: facts)
+                self.lastRoute = "cerveau du PC" + (facts.isEmpty ? "" : ", avec \(facts.count) fait(s) calculé(s) par Jarvis") + (article == nil ? "" : " et Wikipédia")
                 conversation.recordAnswer(user: question, assistant: checkedAnswer, interruptionsAtRequest: interruptions)
                 JarvisKnowledgeStore.shared.keepAnswer(question: question, answer: checkedAnswer, source: article == nil ? "Jarvis PC" : "Jarvis PC et Wikipédia",
                                                         verified: false)
@@ -795,16 +824,22 @@ final class JarvisLocalBrain {
         // conversation's facts and corrections, the first name and notes (« Souviens-toi que… »:
         // « Qu'est-ce que je bois le matin ? »), the notes about the question, the memories.
         // Everything stays on the iPhone.
-        let context = JarvisCognition.contextLines(facts) + conversation.brainContextLines() + profile.brainContextLines(memory: memory)
+        let context = JarvisCognition.contextLines(facts) + JarvisCognition.referenceLines(for: question, history: conversation.recentTurns)
+            + conversation.brainContextLines() + profile.brainContextLines(memory: memory)
             + JarvisCognition.relevantNoteLines(for: question, memory: memory) + JarvisKnowledgeStore.shared.contextLines(for: question)
         let system = JarvisChatPrompt.systemPrompt(now: now, context: context, question: question)
         let prompt = JarvisChatPrompt.chatML(system: system, history: conversation.recentTurns, question: question, skipsThinking: model.thinks)
-        nextAnswerBudget = JarvisChatPrompt.answerBudget(for: question)
+        let thermal = ProcessInfo.processInfo.thermalState
+        nextAnswerBudget = Self.adaptedBudget(JarvisChatPrompt.answerBudget(for: question), thermal: thermal,
+                                              lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled)
         let interruptions = conversation.interruptions
         generate(prompt: prompt, turn: turn, onPartial: onPartial) { result in
             guard turn.isActive else { return }
+            // A hot iPhone gets its memory and its processor back as soon as the answer is written.
+            if thermal == .serious || thermal == .critical { self.unloadIfIdle() }
             switch result {
             case .success(let answer):
+                self.lastRoute = "cerveau de l'iPhone (\(self.model.displayName))" + (facts.isEmpty ? "" : ", avec \(facts.count) fait(s) calculé(s) par Jarvis")
                 let checkedAnswer = JarvisCognition.checked(answer, against: facts)
                 conversation.recordAnswer(user: question, assistant: checkedAnswer, interruptionsAtRequest: interruptions)
                 JarvisKnowledgeStore.shared.keepAnswer(question: question, answer: checkedAnswer, source: "le cerveau de l'iPhone", verified: false)

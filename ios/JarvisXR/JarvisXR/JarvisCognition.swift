@@ -237,6 +237,68 @@ enum JarvisCognition {
         return facts
     }
 
+    // MARK: References to what was just listed (CONVERSATION_NATURELLE: « et la deuxième ? »)
+
+    static let ordinals: [(words: [String], index: Int)] = [
+        (["premier", "premiere", "1er", "1re"], 0), (["deuxieme", "second", "seconde", "2e"], 1), (["troisieme", "3e"], 2),
+        (["quatrieme", "4e"], 3), (["cinquieme", "5e"], 4), (["dernier", "derniere"], -1),
+    ]
+
+    /// The items of the last list said in `text`: after a colon (« trois options : le musée,
+    /// la balade et le cinéma »), or a short choice (« le musée ou la balade ? »).
+    static func listedItems(in text: String) -> [String] {
+        let clean = text.replacingOccurrences(of: "\n", with: " ")
+        func split(_ part: String) -> [String] {
+            var pieces = part.components(separatedBy: ", ")
+            if let last = pieces.popLast() {
+                pieces += last.components(separatedBy: " et ").flatMap { $0.components(separatedBy: " ou ") }
+            }
+            return pieces.map { $0.trimmingCharacters(in: CharacterSet(charactersIn: " .?!;…")) }.filter { !$0.isEmpty }
+        }
+        if let colon = clean.range(of: ":", options: .backwards) {
+            var after = String(clean[colon.upperBound...])
+            if let end = after.range(of: #"[.!?](\s|$)"#, options: .regularExpression) { after = String(after[..<end.lowerBound]) }
+            let items = split(after)
+            if (2...6).contains(items.count), items.allSatisfy({ $0.count <= 60 }) { return items }
+        }
+        let words = clean.split(separator: " ")
+        if words.count <= 12, clean.components(separatedBy: " ou ").count == 2 {
+            let items = split(clean)
+            if items.count == 2, items.allSatisfy({ $0.count <= 60 }) { return items }
+        }
+        return []
+    }
+
+    /// « la deuxième », « le dernier », « l'autre »: what it designates in the list said just
+    /// before, written out for the brain (nil words, nothing added).
+    static func referenceLines(for question: String, history: [JarvisChatTurn]) -> [String] {
+        let request = " " + JarvisFrenchCommandRouter.normalize(question) + " "
+        // « la deuxième », « le dernier », not « ma première voiture »; every one of them
+        // (« compare la dernière à la première »).
+        let indices = ordinals.filter { entry in
+            entry.words.contains { request.contains(" le \($0) ") || request.contains(" la \($0) ") }
+        }.map { $0.index }
+        let other = request.contains(" l'autre ") || request.contains(" l autre ")
+        guard !indices.isEmpty || other else { return [] }
+        var items: [String] = []
+        for turn in history.reversed() {
+            items = listedItems(in: turn.assistant)
+            if items.isEmpty { items = listedItems(in: turn.user) }
+            if !items.isEmpty { break }
+        }
+        guard !items.isEmpty else { return [] }
+        let list = items.joined(separator: " ; ")
+        if !indices.isEmpty {
+            return indices.compactMap { index in
+                let position = index < 0 ? items.count - 1 : index
+                guard position < items.count else { return nil }
+                return "Référence de l'utilisateur : l'élément \(position + 1) de la liste citée juste avant (\(list)) est « \(items[position]) »."
+            }
+        }
+        guard items.count == 2 else { return [] }
+        return ["Référence de l'utilisateur : « l'autre » désigne celui des deux éléments cités juste avant (\(list)) dont on ne vient pas de parler."]
+    }
+
     /// The notes the person dictated that share words or lemmas with the question (« ma
     /// voiture » finds « la voiture est au niveau -2 »), for the brain, at most three.
     static func relevantNoteLines(for question: String, memory: JarvisMemoryStore) -> [String] {
