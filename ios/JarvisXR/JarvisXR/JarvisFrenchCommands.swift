@@ -57,6 +57,9 @@ struct JarvisFrenchCommandRouter {
 
     func route(_ raw: String, now: Date = Date()) -> Outcome {
         let spoken = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if spoken.range(of: #"^question publique\s*:"#, options: [.regularExpression, .caseInsensitive]) != nil {
+            return .openQuestion(spoken)
+        }
         // Free phrasing: « Est-ce que tu pourrais appeler Paul ? » is routed as « appelle Paul ? »
         // (JarvisPhrasing); an open question still reaches the brain in the user's own words.
         let original = JarvisPhrasing.rewrite(spoken)

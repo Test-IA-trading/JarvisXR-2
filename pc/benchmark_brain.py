@@ -1,6 +1,8 @@
 """Run three French acceptance cases on the installed local Ollama model."""
 
+import argparse
 import json
+import os
 import tempfile
 from pathlib import Path
 from time import perf_counter
@@ -8,6 +10,7 @@ from time import perf_counter
 from jarvis_pc.brain import OllamaBrain
 from jarvis_pc.config import Settings
 from jarvis_pc.core import JarvisCore
+from jarvis_pc.groq_brain import GroqBrain, MODELS
 from jarvis_pc.memory import Memory
 from jarvis_pc.router import Router
 
@@ -25,6 +28,26 @@ CASES = [
 
 
 def main():
+    parser = argparse.ArgumentParser(description="Banc français sur des cas fictifs")
+    parser.add_argument("--groq-compte-gratuit", action="store_true",
+                        help="compare avec Groq après avoir vérifié que l’organisation n’a aucun moyen de paiement")
+    options = parser.parse_args()
+    if options.groq_compte_gratuit:
+        key = os.getenv("JARVIS_GROQ_FREE_KEY", "").strip()
+        if not key:
+            parser.error("JARVIS_GROQ_FREE_KEY manque.")
+        cloud = GroqBrain(key)
+        for level, model in MODELS.items():
+            for case, question, excerpts, history in CASES:
+                previous = [entry["user"] for entry in history]
+                fictitious = "\n".join(previous + excerpts + [question])
+                started = perf_counter()
+                result = cloud.complete(fictitious, level=level)
+                print(json.dumps({"case": case, "model": model, "total_s": round(perf_counter() - started, 3),
+                                  "answer": result[0] if result else None}, ensure_ascii=False), flush=True)
+                if result is None:
+                    raise SystemExit("Groq indisponible ou réponse incomplète. Aucun nouvel appel effectué.")
+
     # Settings() builds disposable defaults. Settings.load() would touch the real PC profile.
     settings = Settings(internet=False)
     brain = OllamaBrain(settings.model, settings.fallback_model)

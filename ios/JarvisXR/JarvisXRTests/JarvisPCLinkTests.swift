@@ -27,6 +27,11 @@ final class JarvisPCLinkTests: XCTestCase {
         XCTAssertEqual(JarvisPCLink.url(address: " 192.168.1.23:9000 ", path: "/v1/ask")?.absoluteString, "http://192.168.1.23:9000/v1/ask")
         XCTAssertEqual(JarvisPCLink.url(address: "http://192.168.1.23:8765/", path: "/v1/ask")?.absoluteString, "http://192.168.1.23:8765/v1/ask")
         XCTAssertEqual(JarvisPCLink.url(address: "pc.tail1234.ts.net", path: "/v1/inbox")?.absoluteString, "http://pc.tail1234.ts.net:8765/v1/inbox")
+        XCTAssertEqual(JarvisPCLink.url(address: "https://pc.tail1234.ts.net/", path: "/v1/missions")?.absoluteString,
+                       "https://pc.tail1234.ts.net/v1/missions")
+        XCTAssertNil(JarvisPCLink.url(address: "https://pc.tail1234.ts.net.example.org", path: "/v1/missions"))
+        XCTAssertNil(JarvisPCLink.url(address: "https://login@pc.tail1234.ts.net", path: "/v1/missions"))
+        XCTAssertNil(JarvisPCLink.url(address: "https://pc.tail1234.ts.net/?next=other", path: "/v1/missions"))
         XCTAssertNil(JarvisPCLink.url(address: "", path: "/v1/health"))
         XCTAssertNil(JarvisPCLink.url(address: "192.168.1.23:99999", path: "/v1/health"))
     }

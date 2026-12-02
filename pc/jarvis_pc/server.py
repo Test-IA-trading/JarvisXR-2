@@ -10,6 +10,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import __version__
+from .missions import MissionError
 
 MAX_BODY = 64 * 1024
 
@@ -46,9 +47,15 @@ def local_addresses() -> list[str]:
 
 
 class JarvisServer:
-    def __init__(self, core, settings, host: str = "0.0.0.0", port: int | None = None):
+    def __init__(self, core, settings, host: str = "0.0.0.0", port: int | None = None, *, tailnet_only: bool = False, missions=None):
         self.core = core
         self.settings = settings
+        self.tailnet_only = tailnet_only
+        self.missions = missions
+        if tailnet_only:
+            host = "127.0.0.1"
+        elif missions is not None:
+            raise ValueError("Les missions exigent le mode Tailscale local.")
         self.httpd = ThreadingHTTPServer((host, port if port is not None else settings.port), self._handler())
         self.httpd.daemon_threads = True
         self.zeroconf = None
@@ -59,7 +66,7 @@ class JarvisServer:
 
     def start(self, advertise: bool = True) -> None:
         threading.Thread(target=self.httpd.serve_forever, name="jarvis-server", daemon=True).start()
-        if advertise:
+        if advertise and not self.tailnet_only:
             self._advertise()
 
     def stop(self) -> None:
@@ -71,6 +78,8 @@ class JarvisServer:
                 pass
         self.httpd.shutdown()
         self.httpd.server_close()
+        if self.missions is not None:
+            self.missions.close()
 
     def _advertise(self) -> None:
         """« Jarvis PC » on the home network (Bonjour), so the iPhone finds it by itself."""
@@ -118,7 +127,8 @@ class JarvisServer:
             def _authorized(self) -> bool:
                 header = self.headers.get("Authorization", "")
                 code = header[7:] if header.startswith("Bearer ") else ""
-                return hmac.compare_digest(code.strip().upper(), server.settings.pairing_code.upper())
+                expected = server.settings.pairing_code.upper().encode("utf-8")
+                return bool(expected) and hmac.compare_digest(code.strip().upper().encode("utf-8"), expected)
 
             def _json(self, status: int, payload: dict) -> None:
                 body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
@@ -129,7 +139,10 @@ class JarvisServer:
                 self.wfile.write(body)
 
             def _body(self) -> dict | None:
-                length = int(self.headers.get("Content-Length") or 0)
+                try:
+                    length = int(self.headers.get("Content-Length") or 0)
+                except ValueError:
+                    return None
                 if length <= 0 or length > MAX_BODY:
                     return None
                 try:
@@ -149,6 +162,8 @@ class JarvisServer:
                     return self._json(200, payload)
                 if not self._authorized():
                     return self._json(401, {"error": "Code d'appairage manquant ou faux."})
+                if self.path == "/v1/missions" and server.missions is not None:
+                    return self._json(200, server.missions.snapshot())
                 if self.path == "/v1/memory":
                     return self._json(200, server.memory_payload())
                 if self.path == "/v1/inbox":
@@ -161,6 +176,13 @@ class JarvisServer:
                 data = self._body()
                 if data is None:
                     return self._json(400, {"error": "Requête illisible."})
+                if self.path == "/v1/missions" and server.missions is not None:
+                    try:
+                        return self._json(200, server.missions.change(data))
+                    except MissionError as error:
+                        return self._json(200, {"error": str(error)})
+                if server.tailnet_only and self.path in ("/v1/command", "/v1/say"):
+                    return self._json(403, {"error": "Cette action est réservée au mode local."})
                 if self.path == "/v1/ask":
                     return self._ask(data)
                 if self.path == "/v1/command":

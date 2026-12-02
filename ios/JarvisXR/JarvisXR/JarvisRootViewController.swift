@@ -122,6 +122,14 @@ final class JarvisRootViewController: UIViewController, UITextFieldDelegate {
         let message = "Arrêt d'urgence : écoute, voix, réflexion, recherches et veille sont arrêtées. Touchez l'orbe et dites « reprends » pour reprendre."
         setInterfaceState(.attention, hint: message)
         showTransient(message)
+        let link = JarvisPCLink.shared
+        if link.hasSecureMissionAddress {
+            link.missions(operation: "stop") { [weak self] result in
+                guard let self, JarvisEmergencyStop.shared.isEngaged else { return }
+                if case .success(let value) = result, value["stopped"] as? Bool == true { return }
+                self.showTransient("Arrêt local actif. Je n’ai pas pu confirmer l’arrêt des missions sur le PC.")
+            }
+        }
     }
 
     override func viewDidAppear(_ animated: Bool) {

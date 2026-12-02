@@ -168,7 +168,7 @@ final class JarvisSettingsViewController: UIViewController {
             style: .footnote,
             color: JarvisTheme.mutedText
         ))
-        configurePCField(pcAddressField, placeholder: "Adresse du PC, par exemple 192.168.1.23", identifier: "jarvis.settings.pc.address")
+        configurePCField(pcAddressField, placeholder: "192.168.1.23 ou https://pc.exemple.ts.net", identifier: "jarvis.settings.pc.address")
         pcAddressField.keyboardType = .URL
         pcAddressField.autocapitalizationType = .none
         pcAddressField.text = link.address
@@ -193,6 +193,7 @@ final class JarvisSettingsViewController: UIViewController {
         let findButton = actionButton("Chercher mon PC", identifier: "jarvis.settings.pc.find", action: #selector(findPCTapped))
         let testButton = actionButton("Tester la liaison", identifier: "jarvis.settings.pc.test", action: #selector(testPCTapped))
         stackView.addArrangedSubview(horizontalRow([findButton, testButton]))
+        stackView.addArrangedSubview(actionButton("Missions du PC", identifier: "jarvis.settings.pc.missions", action: #selector(openPCMissions)))
 
         configureSwitch(
             pcBrainSwitch,
@@ -203,6 +204,11 @@ final class JarvisSettingsViewController: UIViewController {
         )
         pcBrainSwitch.isOn = link.usesPCBrain
         stackView.addArrangedSubview(settingRow(title: "Poser les questions au cerveau du PC", control: pcBrainSwitch))
+    }
+
+    @objc private func openPCMissions() {
+        pcFieldsChanged()
+        navigationController?.pushViewController(JarvisPCMissionViewController(), animated: true)
     }
 
     private func configurePCField(_ field: UITextField, placeholder: String, identifier: String) {

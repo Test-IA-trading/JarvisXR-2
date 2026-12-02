@@ -6,6 +6,17 @@ appareil tant que la ligne « iPhone » ne le dit pas.
 
 ## Point de reprise (à lire en premier)
 
+### 2 décembre 2026 — Missions PC et routage des questions publiques
+
+Base Claude : d54e557 et préversion 14 (CI 46522321568). La PR 33 reste ouverte. Ses deux spécifications voix et personnalité figurent déjà dans cette branche de départ. Le dernier lot ajoute un diagnostic Git persistant en lecture seule et un tableau de bord iPhone. Voir le [guide du compagnon PC](../pc/README.md) pour le relais HTTPS Tailscale et les réglages Groq.
+
+Banc Ollama réel, Qwen3 30B A3B Instruct 2507 Q4_K_M, corpus français fictif et Internet coupé : 3/3, dont la contradiction entre les deux sources et la marge de 10 minutes. Premier fragment / réponse complète en secondes : 14,974 / 15,401 au premier cas après démarrage, 0,639 / 2,237 au deuxième et 1,494 / 2,132 au troisième. Aucun appel Groq authentifié pendant ce passage.
+
+Fish Audio publie un accès API S2.1 Pro Free distinct du studio gratuit et des modèles facturés. Vérifier les limites sur le compte avant essai. Les poids S2-Pro ont leur propre licence Research. Les chiffres de débit publiés sont des mesures fournisseur sur leur matériel. La comparaison française doit fixer le texte, le niveau de sortie, les conditions à chaud et à froid, puis relever la première trame audio, les pauses et la fluidité. Le style de la référence a été analysé localement avec le moteur existant, sans transfert du fichier. [Offres Fish Audio](https://fish.audio/plan/) [Licence du dépôt Fish Speech](https://github.com/fishaudio/fish-speech/blob/main/LICENSE) [Mesures publiées S2-Pro](https://github.com/fishaudio/fish-speech/releases)
+
+Étapes ouvertes : recette iPhone hors Wi-Fi, notifications après fermeture, reprise d’une conversation entre appareils, délégation encadrée aux agents, recette de la voix v14 et évolution de la mémoire partagée.
+
+
 La branche `feature/cerveau-orchestration` poursuit le travail depuis `825c68b`. Le premier lot (`818bf54`) relie l’annulation aux opérations du tour, permet une recherche de notes pendant la conversation et la mémorisation de méthodes sur iPhone. Le compagnon PC partage ses recherches simultanées et respecte le réglage Internet du téléphone. Le banc français local et le protocole de recette physique figurent dans [BENCHMARKS.md](BENCHMARKS.md).
 
 ### Point de départ du lot précédent

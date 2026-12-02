@@ -51,6 +51,13 @@ enum JarvisKeychain {
 /// its commands (« Sur le PC, ouvre Spotify »), its voice, and the first name and notes
 /// both share. Only the PC paired with its code is contacted, at the address the user
 /// typed (home Wi-Fi or Tailscale); nothing goes to any other service.
+private final class JarvisPCSessionDelegate: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+}
+
 final class JarvisPCLink {
     static let shared = JarvisPCLink()
     static let defaultPort = 8765
@@ -92,7 +99,7 @@ final class JarvisPCLink {
             let configuration = URLSessionConfiguration.ephemeral
             configuration.timeoutIntervalForRequest = 8
             configuration.timeoutIntervalForResource = 300
-            self.session = URLSession(configuration: configuration)
+            self.session = URLSession(configuration: configuration, delegate: JarvisPCSessionDelegate(), delegateQueue: nil)
         }
     }
 
@@ -125,22 +132,22 @@ final class JarvisPCLink {
 
     /// The PC's URL for `path`, built from the typed address (port 8765 by default).
     static func url(address: String, path: String) -> URL? {
-        var text = address.trimmingCharacters(in: .whitespacesAndNewlines)
-        text = text.replacingOccurrences(of: "^[A-Za-z]+:/+", with: "", options: .regularExpression)
-        text = text.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        guard !text.isEmpty, !text.contains("/") else { return nil }
-        let parts = text.split(separator: ":", maxSplits: 1).map(String.init)
-        var components = URLComponents()
-        components.scheme = "http"
-        components.host = parts[0]
-        if parts.count > 1 {
-            guard let port = Int(parts[1]), (1...65535).contains(port) else { return nil }
-            components.port = port
-        } else {
-            components.port = defaultPort
+        let text = address.trimmingCharacters(in: .whitespacesAndNewlines)
+        let explicit = text.contains("://")
+        guard var url = URLComponents(string: explicit ? text : "//" + text),
+              let scheme = explicit ? url.scheme?.lowercased() : "http", ["http", "https"].contains(scheme),
+              let host = url.host?.lowercased(), !host.isEmpty,
+              url.user == nil, url.password == nil, url.query == nil, url.fragment == nil,
+              url.path.isEmpty || url.path == "/" else { return nil }
+        if let port = url.port, !(1...65535).contains(port) { return nil }
+        if scheme == "https" {
+            guard host.hasSuffix(".ts.net") else { return nil }
+        } else if url.port == nil {
+            url.port = defaultPort
         }
-        components.path = path
-        return components.url
+        url.scheme = scheme
+        url.path = path
+        return url.url
     }
 
     func request(_ path: String, method: String = "GET", body: [String: Any]? = nil, timeout: TimeInterval = 8) -> URLRequest? {
@@ -178,6 +185,22 @@ final class JarvisPCLink {
             }
             DispatchQueue.main.async { completion(result) }
         }.resume()
+    }
+
+    var hasSecureMissionAddress: Bool {
+        isConfigured && Self.url(address: address, path: "/v1/missions")?.scheme == "https"
+    }
+
+    func missions(operation: String? = nil, id: String? = nil,
+                  completion: @escaping (Result<[String: Any], LinkError>) -> Void) {
+        guard hasSecureMissionAddress else { completion(.failure(.notConfigured)); return }
+        var body: [String: Any]?
+        if let operation {
+            var command: [String: Any] = ["operation": operation]
+            command["id"] = id
+            body = command
+        }
+        send(request("/v1/missions", method: body == nil ? "GET" : "POST", body: body), completion: completion)
     }
 
     /// « Relié à Jarvis PC » with its brain's name, or why not.

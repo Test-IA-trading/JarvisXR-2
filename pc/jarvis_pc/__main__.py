@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import json
 import queue
 import sys
@@ -20,11 +21,12 @@ from pathlib import Path
 
 from . import __version__, wake
 from .brain import OllamaBrain, SentenceStreamer
-from .config import Settings
+from .config import Settings, data_dir
 from .core import JarvisCore
 from .memory import Memory
 from .router import Router
 from .server import JarvisServer, local_addresses
+from .missions import Missions
 
 
 # Said when the answer takes more than a second, as in a conversation, never twice in a row.
@@ -126,17 +128,34 @@ def build(settings: Settings, voice: bool):
     return core, speaker
 
 
-def run(text_only: bool) -> int:
+def run(text_only: bool, tailnet_only: bool = False, project: Path | None = None, groq_key: str | None = None) -> int:
     settings = Settings.load()
     core, speaker = build(settings, voice=not text_only and settings.voice)
+    if groq_key:
+        from .groq_brain import GroqBrain
+
+        core.groq = GroqBrain(groq_key)
     core.router.catalog.preload()  # the Start menu's applications, for « Ouvre Word »
-    server = JarvisServer(core, settings)
+    try:
+        server = JarvisServer(core, settings, tailnet_only=tailnet_only)
+        if project is not None:
+            try:
+                server.missions = Missions(data_dir() / "missions.sqlite3", project)
+            except (OSError, ValueError):
+                server.httpd.server_close()
+                raise
+    except (OSError, ValueError) as error:
+        print(f"Impossible de démarrer Jarvis PC : {error}")
+        return 1
     server.start()
     model = core.brain.active_model()
     print(f"JARVIS PC {__version__}")
     print(f"Cerveau : {model} (prêt)" if model else "Cerveau : Ollama ne répond pas ou le modèle manque (ollama pull " + settings.model + ").")
     print(f"Code d'appairage pour l'iPhone : {settings.pairing_code}")
-    print("Adresses pour l'iPhone : " + (", ".join(f"{a}:{server.port}" for a in local_addresses()) or "aucune"))
+    if tailnet_only:
+        print(f"Relais HTTPS à configurer : tailscale serve --bg http://127.0.0.1:{server.port}")
+    else:
+        print("Adresses pour l'iPhone : " + (", ".join(f"{a}:{server.port}" for a in local_addresses()) or "aucune"))
     ears = None
     if speaker is not None:
         from .voice import Ears, Transcriber
@@ -263,7 +282,6 @@ VOICES = ["fr_FR-upmc-medium", "fr_FR-mls-medium", "fr_FR-gilles-low", "fr_FR-to
 def analyse_voice(path: Path) -> int:
     """Measures a reference voice's style on its cleanest passages; only the numbers are kept."""
     from . import voiceprofile
-    from .config import data_dir
 
     profile = voiceprofile.analyse_reference(path)
     voiceprofile.save(profile, data_dir() / "voix_reference.json")
@@ -283,7 +301,6 @@ def voice_trials(folder: Path | None) -> int:
     import numpy as np
 
     from . import voiceprofile
-    from .config import data_dir
     from .voice import Speaker
 
     reference_path = data_dir() / "voix_reference.json"
@@ -329,7 +346,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--autotest", action="store_true", help="vérifie chaque partie pour de vrai")
     parser.add_argument("--analyse-voix", metavar="WAV", help="mesure le style d'une voix de référence (rien n'est copié)")
     parser.add_argument("--voix-essais", metavar="DOSSIER", nargs="?", const="", help="écrit des essais des voix françaises les plus proches")
+    parser.add_argument("--tailnet-only", action="store_true", help="écoute sur la boucle locale derrière Tailscale Serve")
+    parser.add_argument("--projet", type=Path, help="racine du dépôt autorisé pour les missions de diagnostic")
+    parser.add_argument("--groq-compte-gratuit", action="store_true",
+                        help="active Groq uniquement avec une organisation Free vérifiée sans moyen de paiement")
     args = parser.parse_args(argv)
+    key = os.getenv("JARVIS_GROQ_FREE_KEY", "").strip() if args.groq_compte_gratuit else None
+    if args.groq_compte_gratuit and not key:
+        parser.error("JARVIS_GROQ_FREE_KEY manque. Vérifiez d’abord que l’organisation Groq est sur le plan Free.")
+    if args.projet and not args.tailnet_only:
+        parser.error("--projet exige --tailnet-only")
     if args.analyse_voix:
         return analyse_voice(Path(args.analyse_voix))
     if args.voix_essais is not None:
@@ -339,7 +365,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.autotest:
         return autotest()
-    return run(text_only=args.texte)
+    return run(text_only=args.texte, tailnet_only=args.tailnet_only, project=args.projet, groq_key=key)
 
 
 if __name__ == "__main__":

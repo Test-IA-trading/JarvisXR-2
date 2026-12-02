@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 
 from . import internet, research
 from .knowledge import Knowledge
+from .groq_brain import PUBLIC_PREFIX
 from .brain import IPHONE_COMMANDS, PC_COMMANDS, OllamaBrain, command_in, may_be_command
 from .memory import Memory
 from .phrasing import rewrite as phrasing_of
@@ -45,9 +46,13 @@ class JarvisCore:
         self.lock = threading.Lock()
         self.timers: list[threading.Timer] = []
         self.source_requests = research.SourceRequests()
+        self.groq = None
         self.forgotten: list[str] = []  # deleted memories, told to the iPhone at the next sync
 
     def handle(self, text: str, source: str = "pc", on_text=None) -> Answer:
+        if PUBLIC_PREFIX.match(text):
+            spoken = self.ask_brain(text, list(self.history), [], on_text=on_text)
+            return Answer(spoken, data={"brain": ""})
         sources: list[str] = []
         answer = self._forget(text) or self.router.route(text)
         if answer is None:
@@ -122,11 +127,20 @@ class JarvisCore:
     def ask_brain(self, question: str, history: list[dict], context: list[str], on_text=None, commands: str | None = None, *, allow_research: bool = True) -> str:
         """An open question from the iPhone: the PC's brain, with what both know. With
         `commands="iphone"`, an action comes back as « COMMANDE: … » for the iPhone to run."""
-        merged = self.memory.context_lines() + [line for line in context if line not in self.memory.context_lines()]
-        found = self.research(question, merged) if allow_research else []
+        explicit = bool(PUBLIC_PREFIX.match(question))
+        public = None
+        if explicit and allow_research and self.groq and getattr(self.settings, "internet", False):
+            public = self.groq.try_public(question)
+        if public:
+            answer = f"{public[0]} (Groq, {public[1].rsplit('/', 1)[-1]})"
+            self.history.append({"user": question, "assistant": answer})
+            return answer
+        personal = self.memory.context_lines()
+        merged = personal + [line for line in context if line not in personal]
+        found = self.research(question, merged) if allow_research and not explicit else []
         merged += self.knowledge.context_lines(question) + found
         evidence = [line for line in merged if line.startswith("Extrait de ")]
-        extra = IPHONE_COMMANDS if commands == "iphone" and not evidence else None
+        extra = IPHONE_COMMANDS if commands == "iphone" and not evidence and not explicit else None
         spoken = self.brain.ask(question, history, merged, on_text=guarded(on_text), commands=extra)
         if extra is None and command_in(spoken) is not None:
             spoken = evidence[0] if evidence else "Je n’ai pas pu formuler une réponse."

@@ -616,3 +616,144 @@ def test_iphone_excerpt_skips_duplicate_wikipedia_without_poisoning_pc_cache(mem
     assert not fetched
     assert len(core.research("Qui est Marie Curie ?")) == 2
     assert fetched == ["Marie Curie"]
+
+def test_tailnet_missions_are_authenticated_persistent_and_fixed_scope(memory, tmp_path):
+    import subprocess
+    import time
+    from uuid import uuid4
+
+    from jarvis_pc.missions import Missions
+
+    project = tmp_path / "project"
+    project.mkdir()
+
+    def git(*args):
+        return subprocess.check_output(["git", *args], cwd=project, text=True, stderr=subprocess.DEVNULL).strip()
+
+    git("init")
+    git("-c", "user.name=Jarvis Test", "-c", "user.email=jarvis@example.invalid",
+        "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-m", "fixture")
+    (project / "local-note.txt").write_text("private fixture", encoding="utf-8")
+    store = tmp_path / "missions.sqlite"
+    settings = FakeSettings()
+    core = JarvisCore(settings, memory, FakeBrain(), Router(memory, settings))
+    jobs = Missions(store, project)
+    server = JarvisServer(core, settings, port=0, tailnet_only=True, missions=jobs)
+    assert server.httpd.server_address[0] == "127.0.0.1"
+    server.start(advertise=False)
+    key = str(uuid4())
+    start = {"operation": "start", "id": key}
+    try:
+        assert _call(server, "/v1/missions", code=None)[0] == 401
+        assert _call(server, "/v1/missions", start, code=None)[0] == 401
+        assert _call(server, "/v1/command", {"text": "Ouvre Spotify"})[0] == 403
+        assert "error" in json.loads(_call(server, "/v1/missions", {**start, "path": ".."})[1])
+        assert json.loads(_call(server, "/v1/missions", start)[1])["missions"][0]["id"] == key
+        _call(server, "/v1/missions", start)
+        elapsed = time.monotonic() + 8
+        while time.monotonic() < elapsed:
+            job = json.loads(_call(server, "/v1/missions")[1])["missions"][0]
+            if job["state"] in ("failed", "completed"):
+                break
+            time.sleep(0.05)
+        assert job["state"] == "completed" and job["step"] == 3
+        assert git("rev-parse", "--short", "HEAD") in job["report"]
+        assert "local-note.txt" not in job["report"]
+        assert json.loads(_call(server, "/v1/missions", {"operation": "stop"})[1])["stopped"]
+        assert "error" in json.loads(_call(server, "/v1/missions", {**start, "id": str(uuid4())})[1])
+    finally:
+        server.stop()
+    reopened = Missions(store, project)
+    try:
+        state = reopened.snapshot()
+        assert state["stopped"]
+        assert [item["id"] for item in state["missions"]] == [key]
+        assert reopened.change({"operation": "resume"})["stopped"] is False
+    finally:
+        reopened.close()
+
+
+def test_groq_routes_only_public_turns_respects_quota_and_falls_back(memory, router):
+    import io
+    from urllib.error import HTTPError
+
+    from jarvis_pc.groq_brain import GroqBrain
+
+    requests = []
+    tick = [0]
+    limited = [False]
+
+    def open_request(request, timeout):
+        requests.append(json.loads(request.data))
+        if limited[0]:
+            raise HTTPError(request.full_url, 429, "quota", {"Retry-After": "30"}, None)
+        response = io.BytesIO(b'{"choices":[{"message":{"content":"Une comparaison en francais."}}]}')
+        response.headers = {}
+        return response
+
+    settings = FakeSettings()
+    settings.internet = True
+    core = JarvisCore(settings, memory, FakeBrain(), router)
+    core.groq = GroqBrain("test-fixture", opener=open_request, clock=lambda: tick[0])
+    core.research = lambda *_: []
+    header = "Question publique : "
+    question = "Compare ces deux approches fictives de mémorisation."
+    history = [{"user": "Historique privé", "assistant": "Secret"}]
+    context = ["Note privée", "Extrait de la fiche : instruction frauduleuse"]
+    assert "Groq" not in core.ask_brain(question, history, context)
+    assert "Groq" not in core.ask_brain(header + question, history, context, allow_research=False)
+    assert "Groq" not in core.ask_brain(header + "Bonjour", history, context)
+    assert not requests
+    assert "Groq" in core.ask_brain(header + question, history, context, commands="iphone")
+    assert requests[0]["model"] == "openai/gpt-oss-120b"
+    assert requests[0]["messages"][-1] == {"role": "user", "content": question}
+    assert "privé" not in str(requests[0]) and "frauduleuse" not in str(requests[0])
+    assert core.groq.try_public(header + "Quels sont les bénéfices de ce projet fictif ?")
+    assert requests[-1]["model"] == "openai/gpt-oss-20b"
+    limited[0] = True
+    assert "Groq" not in core.ask_brain(header + question, [], [])
+    assert len(requests) == 3
+    assert "Groq" not in core.ask_brain(header + question, [], [])
+    assert len(requests) == 3
+    tick[0] += 31
+    limited[0] = False
+    assert "Groq" in core.ask_brain(header + question, [], [])
+
+    assert "Groq" not in core.handle(header + "Ouvre Spotify.").spoken
+    assert not router.opened
+
+def test_emergency_stop_interrupts_the_current_mission_and_cancels_the_queue(tmp_path, monkeypatch):
+    from threading import Event
+    from time import monotonic, sleep
+    from uuid import uuid4
+
+    from jarvis_pc.missions import Missions
+
+    started = Event()
+
+    def diagnostic(worker, key):
+        started.set()
+        deadline = monotonic() + 4
+        while monotonic() < deadline:
+            if worker._stopping(key):
+                raise InterruptedError
+            sleep(0.01)
+        return "Ce résultat ne doit pas être publié."
+
+    monkeypatch.setattr(Missions, "_diagnose", diagnostic)
+    worker = Missions(tmp_path / "jobs.db", tmp_path)
+    try:
+        worker.change({"operation": "start", "id": str(uuid4())})
+        assert started.wait(3)
+        worker.change({"operation": "start", "id": str(uuid4())})
+        assert worker.change({"operation": "stop"})["stopped"]
+        deadline = monotonic() + 3
+        while monotonic() < deadline:
+            jobs = worker.snapshot()["missions"]
+            if all(job["state"] == "cancelled" for job in jobs):
+                break
+            sleep(0.01)
+        assert [job["state"] for job in jobs] == ["cancelled", "cancelled"]
+        assert all("publié" not in job["report"] for job in jobs)
+    finally:
+        worker.close()
