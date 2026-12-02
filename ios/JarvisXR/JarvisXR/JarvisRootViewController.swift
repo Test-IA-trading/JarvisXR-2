@@ -1239,8 +1239,9 @@ final class JarvisRootViewController: UIViewController, UITextFieldDelegate {
 
     /// If the reply never becomes audible, say so instead of staying silent.
     private func scheduleSpeechStartCheck() {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
-            guard let self, self.speech.speechFailedToStart(after: 2.4) else { return }
+        let delay: TimeInterval = JarvisPCVoice.shared.prefersReference ? 21 : 2.5
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            guard let self, self.speech.speechFailedToStart(after: delay - 0.1) else { return }
             self.setInterfaceState(.ready, hint: "La voix ne démarre pas : montez le volume, ou vérifiez qu'une voix française est installée (Réglages iOS › Accessibilité › Contenu énoncé › Voix).")
         }
     }
@@ -1260,6 +1261,44 @@ final class JarvisRootViewController: UIViewController, UITextFieldDelegate {
         }
     }
 
+    private func speakPCMission(start: Bool) {
+        let link = JarvisPCLink.shared
+        guard link.hasSecureMissionAddress else {
+            render(response: .ok("Renseignez l’adresse HTTPS de Jarvis PC dans les réglages, Monsieur."))
+            return
+        }
+        let turn = brainTurn
+        let id = start ? UUID().uuidString.lowercased() : nil
+        link.missions(operation: start ? "start" : nil, id: id) { [weak self] result in
+            guard let self, self.brainTurn == turn, !JarvisEmergencyStop.shared.isEngaged else { return }
+            if case .success(let value) = result {
+                self.render(response: .ok(Self.pcMissionSummary(value, id: id)))
+            } else {
+                let message = start
+                    ? "Je n’ai pas reçu de confirmation du PC. Demandez-moi l’état du diagnostic avant de le relancer."
+                    : "Je n’arrive pas à joindre le PC, Monsieur."
+                self.render(response: .ok(message))
+            }
+        }
+    }
+
+    private static func pcMissionSummary(_ result: [String: Any], id: String?) -> String {
+        if let message = result["error"] as? String { return message }
+        let missions = result["missions"] as? [[String: Any]] ?? []
+        let mission = id.flatMap { key in missions.first { $0["id"] as? String == key } } ?? (id == nil ? missions.first : nil)
+        guard let mission, let state = mission["state"] as? String else {
+            return "Je ne trouve aucun diagnostic enregistré, Monsieur."
+        }
+        switch state {
+        case "queued": return "Le PC a mis le diagnostic en file d’attente, Monsieur."
+        case "running": return "Le diagnostic du projet est en cours, Monsieur."
+        case "cancelling": return "Le PC termine l’arrêt du diagnostic."
+        default:
+            let report = mission["report"] as? String ?? ""
+            return report.isEmpty ? "Le diagnostic est arrêté." : report
+        }
+    }
+
     private func render(response: JarvisResponse, visionRequest: JarvisVisionLaunchRequest? = nil) {
         // The camera is set aside during the refonte (docs/VISION_JARVIS.md §22): its code stays
         // in the app and in Git, but nothing visual starts; the CI's visual proofs still open it.
@@ -1276,6 +1315,20 @@ final class JarvisRootViewController: UIViewController, UITextFieldDelegate {
         if JarvisLifeActionPerformer.handles(response) {
             performLifeAction(response)
             return
+        }
+        switch response.data["action"] {
+        case "pc_mission_start":
+            speakPCMission(start: true)
+            return
+        case "pc_mission_status":
+            speakPCMission(start: false)
+            return
+        case "pc_missions":
+            navigationController?.pushViewController(JarvisPCMissionViewController(), animated: true)
+            setInterfaceState(.ready, hint: "Missions du PC")
+            return
+        default:
+            break
         }
         if response.data["action"] == "local_brain", let question = response.data["question"],
            JarvisLocalBrain.shared.availability != .unsupported {

@@ -18,8 +18,11 @@ final class JarvisPCVoice {
     /// The PC is paired, answers and has a voice.
     var isUsable: Bool { Self.isEnabled && JarvisPCLink.shared.isConfigured && JarvisPCLink.shared.hasVoice && failedAt.map { Date().timeIntervalSince($0) > 60 } ?? true }
 
+    var prefersReference: Bool { isUsable && JarvisPCLink.shared.hasReferenceVoice }
+
     private var failedAt: Date?
-    private var queue: [(id: Int, buffer: AVAudioPCMBuffer?, ready: Bool, deliver: (AVAudioPCMBuffer?) -> Void)] = []
+    private var queue: [(id: Int, text: String, deliver: (AVAudioPCMBuffer?) -> Void)] = []
+    private var active: (() -> Void)?
     private var nextID = 0
 
     /// Asks the PC to say `text`; `deliver` runs on the main queue, in the order of the
@@ -27,27 +30,29 @@ final class JarvisPCVoice {
     func render(_ text: String, deliver: @escaping (AVAudioPCMBuffer?) -> Void) {
         nextID += 1
         let id = nextID
-        queue.append((id: id, buffer: nil, ready: false, deliver: deliver))
-        JarvisPCLink.shared.speech(text) { [weak self] data in
-            guard let self, let index = self.queue.firstIndex(where: { $0.id == id }) else { return }
-            let buffer = data.flatMap(Self.pcmBuffer(wav:))
-            if buffer == nil { self.failedAt = Date() }
-            self.queue[index].buffer = buffer
-            self.queue[index].ready = true
-            self.flush()
-        }
+        queue.append((id: id, text: text, deliver: deliver))
+        sendNext()
     }
 
     /// Drops what was still expected (an interruption, a new reply).
     func cancelAll() {
-        queue = []
+        active?()
+        active = nil
+        queue.removeAll()
     }
 
-    private func flush() {
-        while let first = queue.first, first.ready {
-            queue.removeFirst()
-            first.deliver(first.buffer)
+    private func sendNext() {
+        guard active == nil, let first = queue.first else { return }
+        let cancel = JarvisPCLink.shared.speech(first.text) { [weak self] data in
+            guard let self, self.queue.first?.id == first.id else { return }
+            self.active = nil
+            let buffer = data.flatMap(Self.pcmBuffer(wav:))
+            if buffer == nil { self.failedAt = Date() }
+            self.queue.removeFirst()
+            first.deliver(buffer)
+            self.sendNext()
         }
+        if queue.first?.id == first.id { active = cancel }
     }
 
     /// A 16-bit PCM WAV file (what the PC sends) as a buffer the conversation audio plays.

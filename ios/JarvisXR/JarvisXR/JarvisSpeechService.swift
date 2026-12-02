@@ -403,7 +403,7 @@ final class JarvisSpeechService: NSObject, AVSpeechSynthesizerDelegate, @uncheck
         // A voice that renders nothing: the synthesizer says the text instead. Jarvis's own
         // voice gets longer (8 s): while the brain writes, its first sentence can take a few
         // seconds, and switching to the iPhone's voice was heard as « not the right voice ».
-        let patience: TimeInterval = JarvisLocalVoice.shared.isUsable ? 8 : 3
+        let patience: TimeInterval = JarvisPCVoice.shared.prefersReference ? 21 : (JarvisLocalVoice.shared.isUsable ? 8 : 3)
         DispatchQueue.main.asyncAfter(deadline: .now() + patience) { [weak self] in
             guard let self, self.duplexGeneration == generation, self.duplexActive, !self.duplexStarted else { return }
             self.stopConversationVoice(reportFinish: false)
@@ -442,10 +442,10 @@ final class JarvisSpeechService: NSObject, AVSpeechSynthesizerDelegate, @uncheck
             self.notePlayedIfDone(playback)
             self.finishConversationVoiceIfDone()
         }
-        if JarvisLocalVoice.shared.isUsable {
-            JarvisLocalVoice.shared.render(text, deliver: deliver)
-        } else if JarvisPCVoice.shared.isUsable {
+        if JarvisPCVoice.shared.prefersReference || (!JarvisLocalVoice.shared.isUsable && JarvisPCVoice.shared.isUsable) {
             JarvisPCVoice.shared.render(text, deliver: deliver)
+        } else if JarvisLocalVoice.shared.isUsable {
+            JarvisLocalVoice.shared.render(text, deliver: deliver)
         } else {
             renderWithSystemVoice(utterance, generation: generation, playback: playback)
         }

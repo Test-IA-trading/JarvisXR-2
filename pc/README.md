@@ -76,7 +76,7 @@ Vérifie chaque partie pour de vrai : le cerveau, la voix vers les oreilles puis
 
 ## Missions sur iPhone via Tailscale Serve
 
-Le mode missions inscrit sur le PC un seul dépôt autorisé, à sa racine. Le diagnostic local lit le commit et compte les entrées modifiées ou non suivies. Il enregistre les étapes et le résultat dans la base SQLite locale du compagnon. Le diagnostic se poursuit si l’iPhone ferme l’app ou perd le réseau, tant que Jarvis PC reste ouvert et Windows éveillé.
+Le mode missions inscrit sur le PC un seul dépôt autorisé, à sa racine. Le diagnostic local lit le commit, compte les entrées modifiées ou non suivies et analyse la syntaxe des fichiers Python modifiés. Il enregistre les étapes et le résultat dans la base SQLite locale du compagnon. Le diagnostic se poursuit si l’iPhone ferme l’app ou perd le réseau, tant que Jarvis PC reste ouvert et Windows éveillé.
 
 Depuis le dossier pc du dépôt, après avoir fermé l’instance Jarvis PC précédente :
 
@@ -85,7 +85,7 @@ Depuis le dossier pc du dépôt, après avoir fermé l’instance Jarvis PC pré
 
 Exécuter la seconde commande dans un autre terminal. Utiliser Serve et limiter l’accès à l’iPhone autorisé dans la politique Tailscale. Le serveur Jarvis écoute sur la boucle locale et demande son code d’appairage en plus du contrôle du tailnet. Le mode Serve publie le service dans le réseau privé. [Documentation Tailscale](https://tailscale.com/docs/features/tailscale-serve)
 
-Dans Réglages › Jarvis PC, saisir l’adresse HTTPS complète affichée par Serve et le code du PC, puis ouvrir **Missions du PC**. Le tableau affiche l’état de la file et le dernier rapport reçu, avec une actualisation toutes les trois secondes au premier plan. Toucher une mission active propose son arrêt. **Tout arrêter** interrompt la mission active, vide la file et bloque les nouveaux démarrages jusqu’à **Réautoriser**. Quand l’iPhone est hors connexion, il ne peut pas transmettre l’arrêt au PC. L’application signale cette situation. Le profil Tailscale réserve les commandes générales comme « Ouvre Spotify » au mode local.
+Dans Réglages › Jarvis PC, saisir l’adresse HTTPS complète affichée par Serve et le code du PC, puis ouvrir **Missions du PC**. Le tableau affiche l’état de la file et le dernier rapport reçu, avec une actualisation toutes les trois secondes au premier plan. Touchez une mission active pour l’arrêter. Dites « Lance le diagnostic de mon projet », puis « Où en est le diagnostic ? » pour suivre le résultat à la voix. L’arrêt d’urgence général interrompt les missions sur le PC joignable. Quand l’iPhone est hors connexion, il ne peut pas transmettre l’arrêt au PC. L’application signale cette situation. Le profil Tailscale réserve les commandes générales comme « Ouvre Spotify » au mode local.
 
 ## Groq sur une organisation Free
 
@@ -94,6 +94,14 @@ Ollama traite les demandes par défaut. Pour tester Groq, vérifier dans la cons
 Préfixer explicitement la question par **Question publique :**. Seule la question courante est envoyée au fournisseur. La mémoire, l’historique, les documents et les outils restent côté Jarvis. Les questions simples restent locales, les demandes publiques ordinaires utilisent GPT-OSS 20B et les complexes GPT-OSS 120B. Le pilote attend au plus six secondes d’inactivité réseau par opération et utilise Ollama en cas d’erreur, de réponse tronquée ou de quota atteint. Les limites de la clé sont consultables sur le compte. [Quotas Groq](https://console.groq.com/docs/rate-limits)
 
 Depuis la racine du dépôt, **python -X utf8 pc/benchmark_brain.py** mesure les trois cas fictifs sur Ollama. Ajouter **--groq-compte-gratuit** après validation du plan pour exécuter les mêmes cas avec les deux modèles Groq. Comparer les résultats attendus et le temps de réponse complet. Les débits annoncés par Groq ne mesurent pas la latence du téléphone. [GPT-OSS 20B](https://console.groq.com/docs/model/openai/gpt-oss-20b) [GPT-OSS 120B](https://console.groq.com/docs/model/openai/gpt-oss-120b)
+
+## Voix de référence locale
+
+Jarvis PC peut utiliser **Qwen3-TTS 0.6B Base** pour produire de nouvelles phrases en français avec le timbre d’une référence WAV. Préparer un dossier local contenant **qwen-venv** (environnement Windows avec PyTorch et **qwen-tts==0.1.1**) et **qwen-voice** (instantané local du modèle Base). Le moteur charge uniquement les fichiers installés. Conserver le WAV et les essais hors du dépôt. [Modèle et licence Apache 2.0](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-0.6B-Base)
+
+    Jarvis.bat --moteur-voix "C:/chemin/vers/le/dossier" --voix-reference "C:/chemin/vers/ma-voix.wav"
+
+Dans une conversation sur un iPhone appairé, cette voix passe avant la voix intégrée si l’option voix du PC est active et que le PC annonce la disponibilité du moteur de référence. Si le PC est coupé, l’iPhone utilise sa voix locale. Une phrase est rendue puis transmise en PCM. Le délai dépend du matériel. La synthèse a fonctionné hors ligne sur Ryzen 7 9700X. **JARVIS_REFERENCE_BF16=1** active le mode testé sur ce processeur.
 
 ## Vie privée
 

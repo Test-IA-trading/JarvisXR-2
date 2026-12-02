@@ -128,16 +128,30 @@ def build(settings: Settings, voice: bool):
     return core, speaker
 
 
-def run(text_only: bool, tailnet_only: bool = False, project: Path | None = None, groq_key: str | None = None) -> int:
+def run(text_only: bool, tailnet_only: bool = False, project: Path | None = None, groq_key: str | None = None, voice_sample: Path | None = None,
+        voice_runtime: Path | None = None) -> int:
     settings = Settings.load()
-    core, speaker = build(settings, voice=not text_only and settings.voice)
+    reference = None
+    if voice_sample is not None:
+        from .reference_voice import ReferenceSpeaker
+
+        try:
+            reference = ReferenceSpeaker(voice_runtime / "qwen-venv" / "Scripts" / "python.exe",
+                                         voice_runtime / "qwen-voice", voice_sample, settings.voice_sentence_silence)
+            reference.ensure()
+        except (OSError, ValueError, RuntimeError):
+            print("Impossible de charger la voix de référence. Vérifiez le moteur local et le fichier WAV.")
+            return 1
+    core, speaker = build(settings, voice=reference is None and not text_only and settings.voice)
+    if reference is not None and not text_only and settings.voice:
+        core.speaker = speaker = reference
     if groq_key:
         from .groq_brain import GroqBrain
 
         core.groq = GroqBrain(groq_key)
     core.router.catalog.preload()  # the Start menu's applications, for « Ouvre Word »
     try:
-        server = JarvisServer(core, settings, tailnet_only=tailnet_only)
+        server = JarvisServer(core, settings, tailnet_only=tailnet_only, reference_voice=reference)
         if project is not None:
             try:
                 server.missions = Missions(data_dir() / "missions.sqlite3", project)
@@ -145,6 +159,8 @@ def run(text_only: bool, tailnet_only: bool = False, project: Path | None = None
                 server.httpd.server_close()
                 raise
     except (OSError, ValueError) as error:
+        if reference is not None:
+            reference.close()
         print(f"Impossible de démarrer Jarvis PC : {error}")
         return 1
     server.start()
@@ -189,6 +205,8 @@ def run(text_only: bool, tailnet_only: bool = False, project: Path | None = None
         if ears is not None:
             ears.stop()
         server.stop()
+        if reference is not None:
+            reference.close()
     return 0
 
 
@@ -350,7 +368,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--projet", type=Path, help="racine du dépôt autorisé pour les missions de diagnostic")
     parser.add_argument("--groq-compte-gratuit", action="store_true",
                         help="active Groq uniquement avec une organisation Free vérifiée sans moyen de paiement")
+    parser.add_argument("--voix-reference", type=Path, help="fichier WAV local utilisé pour la voix de Jarvis")
+    parser.add_argument("--moteur-voix", type=Path, help="dossier contenant qwen-venv et qwen-voice")
     args = parser.parse_args(argv)
+    if (args.voix_reference is None) != (args.moteur_voix is None):
+        parser.error("--voix-reference et --moteur-voix s’utilisent ensemble")
     key = os.getenv("JARVIS_GROQ_FREE_KEY", "").strip() if args.groq_compte_gratuit else None
     if args.groq_compte_gratuit and not key:
         parser.error("JARVIS_GROQ_FREE_KEY manque. Vérifiez d’abord que l’organisation Groq est sur le plan Free.")
@@ -365,7 +387,8 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.autotest:
         return autotest()
-    return run(text_only=args.texte, tailnet_only=args.tailnet_only, project=args.projet, groq_key=key)
+    return run(text_only=args.texte, tailnet_only=args.tailnet_only, project=args.projet, groq_key=key,
+               voice_sample=args.voix_reference, voice_runtime=args.moteur_voix)
 
 
 if __name__ == "__main__":

@@ -34,6 +34,14 @@ final class JarvisLifeAssistantTests: XCTestCase {
         return response
     }
 
+    func testPCMissionVoiceCommandsKeepTheirDistinctActions() {
+        XCTAssertEqual(answer("Jarvis, lance le diagnostic de mon projet")?.data["action"], "pc_mission_start")
+        XCTAssertEqual(answer("Où en est le diagnostic ?")?.data["action"], "pc_mission_status")
+        let dashboard = answer("Montre mes missions")
+        XCTAssertEqual(dashboard?.data["action"], "pc_missions")
+        if let dashboard { XCTAssertTrue(JarvisBackgroundPolicy.needsScreen(dashboard)) }
+    }
+
     // MARK: Durations and days
 
     func testFrenchDurationsAreParsed() {

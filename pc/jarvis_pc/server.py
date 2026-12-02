@@ -47,11 +47,12 @@ def local_addresses() -> list[str]:
 
 
 class JarvisServer:
-    def __init__(self, core, settings, host: str = "0.0.0.0", port: int | None = None, *, tailnet_only: bool = False, missions=None):
+    def __init__(self, core, settings, host: str = "0.0.0.0", port: int | None = None, *, tailnet_only: bool = False, missions=None, reference_voice=None):
         self.core = core
         self.settings = settings
         self.tailnet_only = tailnet_only
         self.missions = missions
+        self.reference_voice = reference_voice
         if tailnet_only:
             host = "127.0.0.1"
         elif missions is not None:
@@ -100,6 +101,8 @@ class JarvisServer:
 
     def voice(self):
         """The PC's voice (the one Jarvis speaks with here, or the same settings without speakers)."""
+        if self.reference_voice is not None:
+            return self.reference_voice
         if self.core.speaker is not None:
             return self.core.speaker
         if getattr(self, "_voice", None) is None:
@@ -158,6 +161,7 @@ class JarvisServer:
                     if paired:
                         payload["supports_research_policy"] = True
                         payload["model"] = server.core.brain.active_model()
+                        payload["reference_voice"] = server.reference_voice is not None
                         payload["voice"] = True  # /v1/tts: the iPhone may speak with the PC's voice
                     return self._json(200, payload)
                 if not self._authorized():

@@ -6,6 +6,12 @@ appareil tant que la ligne « iPhone » ne le dit pas.
 
 ## Point de reprise (à lire en premier)
 
+### 3 décembre 2026 — Voix de référence et diagnostic à la voix
+
+Le compagnon sait générer en français depuis un WAV local avec Qwen3-TTS 0.6B Base. Sur Ryzen 7 9700X, deux phrases inédites ont pris 5,84 et 16,56 s en FP32, puis 3,12 et 8,40 s en BF16. Le PC sert la voix sur le canal audio appairé. Sur iPhone, la voix de référence prend la priorité en conversation quand elle est disponible. La recette vocale sur appareil reste à faire.
+
+Le tableau de bord a été allégé. L’iPhone lance un diagnostic autorisé et lit son état sur demande vocale. Le PC signale maintenant les erreurs de syntaxe des fichiers Python modifiés, avec leur ligne, en analysant le fichier sans l’exécuter. Le correctif automatique d’un projet et la vérification sur navigateurs restent à développer.
+
 ### 2 décembre 2026 — Missions PC et routage des questions publiques
 
 Base Claude : d54e557 et préversion 14 (CI 46522321568). La PR 33 reste ouverte. Ses deux spécifications voix et personnalité figurent déjà dans cette branche de départ. Le dernier lot ajoute un diagnostic Git persistant en lecture seule et un tableau de bord iPhone. Voir le [guide du compagnon PC](../pc/README.md) pour le relais HTTPS Tailscale et les réglages Groq.

@@ -111,6 +111,7 @@ final class JarvisPCLink {
         set {
             defaults.set(newValue.trimmingCharacters(in: .whitespacesAndNewlines), forKey: addressKey)
             lastReachable = nil
+            hasReferenceVoice = false
         }
     }
 
@@ -119,6 +120,7 @@ final class JarvisPCLink {
         set {
             JarvisKeychain.set(newValue?.trimmingCharacters(in: .whitespacesAndNewlines).uppercased(), for: codeAccount)
             lastReachable = nil
+            hasReferenceVoice = false
         }
     }
 
@@ -208,6 +210,7 @@ final class JarvisPCLink {
         send(request("/v1/health")) { [weak self] result in
             if case .success(let object) = result {
                 self?.lastReachable = (Date(), object["paired"] as? Bool == true)
+                self?.hasReferenceVoice = object["paired"] as? Bool == true && object["reference_voice"] as? Bool == true
                 self?.supportsResearchPolicy = object["supports_research_policy"] as? Bool == true
                 self?.hasVoice = object["paired"] as? Bool == true && object["voice"] as? Bool == true
             }
@@ -230,19 +233,23 @@ final class JarvisPCLink {
 
     /// Whether the paired PC can lend its voice (/v1/tts), from its last health answer.
     private(set) var hasVoice = false
+    private(set) var hasReferenceVoice = false
 
     /// One sentence in the PC's voice, as WAV data (nil when the PC cannot say it): a voice
     /// that flows without gaps on the iPhone (docs/specs/voix.md §7). Never more than 3 s.
-    func speech(_ text: String, completion: @escaping (Data?) -> Void) {
-        guard isConfigured, let request = request("/v1/tts", method: "POST", body: ["text": text], timeout: 3) else {
+    @discardableResult
+    func speech(_ text: String, completion: @escaping (Data?) -> Void) -> (() -> Void)? {
+        guard isConfigured, let request = request("/v1/tts", method: "POST", body: ["text": text], timeout: hasReferenceVoice ? 20 : 3) else {
             completion(nil)
-            return
+            return nil
         }
-        session.dataTask(with: request) { data, response, _ in
+        let task = session.dataTask(with: request) { data, response, _ in
             let http = response as? HTTPURLResponse
             let wav = http?.statusCode == 200 && http?.value(forHTTPHeaderField: "Content-Type") == "audio/wav" ? data : nil
             DispatchQueue.main.async { completion(wav) }
-        }.resume()
+        }
+        task.resume()
+        return { task.cancel() }
     }
 
     /// Words said aloud by the PC.
@@ -273,6 +280,7 @@ final class JarvisPCLink {
             var reachable = false
             if case .success(let object) = result {
                 reachable = object["paired"] as? Bool == true
+                self?.hasReferenceVoice = object["paired"] as? Bool == true && object["reference_voice"] as? Bool == true
                 self?.supportsResearchPolicy = object["supports_research_policy"] as? Bool == true
                 self?.hasVoice = reachable && object["voice"] as? Bool == true
             }
@@ -399,6 +407,7 @@ final class JarvisPCLink {
         // Opening the app and showing the main screen often come together: one exchange.
         if let last = lastSynchronized, Date().timeIntervalSince(last) < 5 { return }
         lastSynchronized = Date()
+        checkReachable { _ in }
         send(request("/v1/memory", method: "POST", body: Self.memoryPayload(memory: memory, profile: profile))) { [weak self] result in
             if case .success(let merged) = result {
                 Self.adopt(merged, memory: memory, profile: profile)

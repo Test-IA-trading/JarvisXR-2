@@ -1,6 +1,7 @@
 """Persistent, bounded PC missions for one repository registered on the PC."""
 from __future__ import annotations
 
+import ast
 import os
 import shutil
 import sqlite3
@@ -124,7 +125,7 @@ class Missions:
                         continue
                     if process.returncode:
                         raise RuntimeError("Git a refusé le diagnostic.")
-                    return output.decode("utf-8", errors="replace").strip()
+                    return output.decode("utf-8", errors="replace")
             finally:
                 if process.poll() is None:
                     process.kill()
@@ -135,14 +136,45 @@ class Missions:
             self.db.execute("UPDATE mission SET step=?, updated=? WHERE id=? AND state='running'", (step, now(), key))
 
     def _diagnose(self, key):
-        root = Path(self._git(key, "rev-parse", "--show-toplevel")).resolve()
+        root = Path(self._git(key, "rev-parse", "--show-toplevel").strip()).resolve()
         if root != self.repository:
             raise RuntimeError("Le dossier autorisé doit être la racine du dépôt.")
         self._progress(key, 1)
-        commit = self._git(key, "rev-parse", "--short", "HEAD")
+        commit = self._git(key, "rev-parse", "--short", "HEAD").strip()
         self._progress(key, 2)
         changes = self._git(key, "status", "--porcelain=v1", "--untracked-files=normal", "--ignore-submodules=all")
-        return f"Commit {commit}. Entrées modifiées ou non suivies : {len(changes.splitlines())}."
+        report = f"Commit {commit}. Entrées modifiées ou non suivies : {len(changes.splitlines())}."
+        return report + self._check_python(key)
+
+    def _check_python(self, key):
+        working = self._git(key, "ls-files", "-m", "-o", "--exclude-standard", "-z")
+        staged = self._git(key, "diff", "--cached", "--name-only", "--diff-filter=AM", "-z")
+        candidates = sorted({name for name in (working + staged).split("\0") if name.endswith(".py")})
+        checked, findings = 0, []
+        for name in candidates[:30]:
+            if self._stopping(key):
+                raise InterruptedError
+            path = (self.repository / name).resolve()
+            if not path.is_relative_to(self.repository):
+                continue
+            try:
+                with path.open("rb") as source:
+                    data = source.read(256 * 1024 + 1)
+                if len(data) > 256 * 1024:
+                    continue
+                checked += 1
+                ast.parse(data, filename=name)
+            except (SyntaxError, ValueError, RecursionError) as error:
+                if len(findings) < 3:
+                    label = "".join(c for c in name if c.isprintable())[:100]
+                    findings.append(f"{label}, ligne {getattr(error, 'lineno', None) or 1}")
+            except OSError:
+                continue
+        if findings:
+            return f" J’ai relevé des erreurs de syntaxe Python dans {', '.join(findings)}."
+        if checked:
+            return f" La syntaxe des {checked} fichiers Python vérifiés est correcte."
+        return " Aucun fichier Python modifié n’a pu être analysé."
 
     def _work(self):
         while True:

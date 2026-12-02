@@ -24,7 +24,7 @@ extension JarvisWakeWordSettings {
 enum JarvisBackgroundPolicy {
     static let screenActions: Set<String> = [
         "phone_call", "phone_message", "photos_show", "open_camera", "inspect", "ar_cube", "ar_summary",
-        "diagnostics", "settings", "control_mesh",
+        "diagnostics", "settings", "control_mesh", "pc_missions",
     ]
 
     static func needsScreen(_ response: JarvisResponse, opensVision: Bool = false, opensMessage: Bool = false) -> Bool {

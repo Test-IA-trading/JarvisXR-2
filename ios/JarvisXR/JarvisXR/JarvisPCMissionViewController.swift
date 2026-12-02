@@ -50,7 +50,6 @@ final class JarvisPCMissionViewController: UITableViewController {
         tableView.rowHeight = UITableView.automaticDimension
         navigationItem.rightBarButtonItem = UIBarButtonItem(title: "Diagnostic", style: .plain, target: self, action: #selector(startMission))
         navigationItem.leftItemsSupplementBackButton = true
-        navigationItem.leftBarButtonItem = UIBarButtonItem(title: "Tout arrêter", style: .plain, target: self, action: #selector(toggleStop))
         updateControls()
     }
 
@@ -67,8 +66,12 @@ final class JarvisPCMissionViewController: UITableViewController {
     }
 
     private func updateControls() {
-        navigationItem.leftBarButtonItem?.title = stopped ? "Réautoriser" : "Tout arrêter"
-        navigationItem.leftBarButtonItem?.isEnabled = connected && !requestPending && (!stopped || !JarvisEmergencyStop.shared.isEngaged)
+        if stopped && navigationItem.leftBarButtonItem == nil {
+            navigationItem.leftBarButtonItem = UIBarButtonItem(title: "Réautoriser", style: .plain, target: self, action: #selector(resumeMissions))
+        } else if !stopped {
+            navigationItem.leftBarButtonItem = nil
+        }
+        navigationItem.leftBarButtonItem?.isEnabled = connected && !requestPending && !JarvisEmergencyStop.shared.isEngaged
         navigationItem.rightBarButtonItem?.title = pendingStartID == nil ? "Diagnostic" : "Réessayer"
         navigationItem.rightBarButtonItem?.isEnabled = connected && !stopped && !requestPending && !JarvisEmergencyStop.shared.isEngaged
     }
@@ -112,9 +115,9 @@ final class JarvisPCMissionViewController: UITableViewController {
         refresh(operation: "start", id: id)
     }
 
-    @objc private func toggleStop() {
-        if stopped && JarvisEmergencyStop.shared.isEngaged { return }
-        refresh(operation: stopped ? "resume" : "stop")
+    @objc private func resumeMissions() {
+        guard stopped, !JarvisEmergencyStop.shared.isEngaged else { return }
+        refresh(operation: "resume")
     }
 
     override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {

@@ -84,6 +84,16 @@ struct JarvisFrenchCommandRouter {
         }
         let request = withoutWakeWord
 
+        if ["lance le diagnostic de mon projet", "verifie mon projet sur le pc", "lance un diagnostic sur le pc"].contains(request) {
+            return .answer(.ok("", data: ["action": "pc_mission_start"], shouldSpeak: false))
+        }
+        if ["ou en est le diagnostic", "quel est le resultat du diagnostic", "donne moi le resultat du diagnostic"].contains(request) {
+            return .answer(.ok("", data: ["action": "pc_mission_status"], shouldSpeak: false))
+        }
+        if ["montre mes missions", "affiche les missions du pc"].contains(request) {
+            return .answer(.ok("", data: ["action": "pc_missions"], shouldSpeak: false))
+        }
+
         // A deletion asked for earlier waits for « Je confirme » (JarvisConfirmations).
         if let reply = confirmationAnswer(request) {
             return .answer(reply)

@@ -634,6 +634,7 @@ def test_tailnet_missions_are_authenticated_persistent_and_fixed_scope(memory, t
     git("-c", "user.name=Jarvis Test", "-c", "user.email=jarvis@example.invalid",
         "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-m", "fixture")
     (project / "local-note.txt").write_text("private fixture", encoding="utf-8")
+    (project / "broken.py").write_text("if True\n    pass\n", encoding="utf-8")
     store = tmp_path / "missions.sqlite"
     settings = FakeSettings()
     core = JarvisCore(settings, memory, FakeBrain(), Router(memory, settings))
@@ -659,6 +660,7 @@ def test_tailnet_missions_are_authenticated_persistent_and_fixed_scope(memory, t
         assert job["state"] == "completed" and job["step"] == 3
         assert git("rev-parse", "--short", "HEAD") in job["report"]
         assert "local-note.txt" not in job["report"]
+        assert "broken.py, ligne 1" in job["report"]
         assert json.loads(_call(server, "/v1/missions", {"operation": "stop"})[1])["stopped"]
         assert "error" in json.loads(_call(server, "/v1/missions", {**start, "id": str(uuid4())})[1])
     finally:
