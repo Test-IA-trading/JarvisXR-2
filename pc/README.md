@@ -95,11 +95,15 @@ Préfixer explicitement la question par **Question publique :**. Seule la questi
 
 Depuis la racine du dépôt, **python -X utf8 pc/benchmark_brain.py** mesure les trois cas fictifs sur Ollama. Ajouter **--groq-compte-gratuit** après validation du plan pour exécuter les mêmes cas avec les deux modèles Groq. Comparer les résultats attendus et le temps de réponse complet. Les débits annoncés par Groq ne mesurent pas la latence du téléphone. [GPT-OSS 20B](https://console.groq.com/docs/model/openai/gpt-oss-20b) [GPT-OSS 120B](https://console.groq.com/docs/model/openai/gpt-oss-120b)
 
+Pour autoriser aussi les tests, ajouter **--validation-jarvis** au lancement du PC. Dire « Lance les tests de mon projet », puis « Où en sont les tests ? ». Le PC lance la suite du dépôt JarvisXR configuré, conserve son journal dans **validation-jarvis** sous le dossier de données et rapporte les résultats réellement observés. La notification est présentée au premier plan ou au retour à l’écran principal. Seul le résultat synthétique est transmis à l’iPhone.
+
 ## Voix de référence locale
 
 Jarvis PC peut utiliser **Qwen3-TTS 0.6B Base** pour produire de nouvelles phrases en français avec le timbre d’une référence WAV. Préparer un dossier local contenant **qwen-venv** (environnement Windows avec PyTorch et **qwen-tts==0.1.1**) et **qwen-voice** (instantané local du modèle Base). Le moteur charge uniquement les fichiers installés. Conserver le WAV et les essais hors du dépôt. [Modèle et licence Apache 2.0](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-0.6B-Base)
 
     Jarvis.bat --moteur-voix "C:/chemin/vers/le/dossier" --voix-reference "C:/chemin/vers/ma-voix.wav"
+
+Ajouter **--voix-par-defaut** une fois pour mémoriser ce moteur et copier le WAV dans le profil privé du PC. **Jarvis.bat** reprend ensuite cette voix. **--voix-standard** permet un lancement ponctuel avec la voix intégrée.
 
 Dans une conversation sur un iPhone appairé, cette voix passe avant la voix intégrée si l’option voix du PC est active et que le PC annonce la disponibilité du moteur de référence. Si le PC est coupé, l’iPhone utilise sa voix locale. Une phrase est rendue puis transmise en PCM. Le délai dépend du matériel. La synthèse a fonctionné hors ligne sur Ryzen 7 9700X. **JARVIS_REFERENCE_BF16=1** active le mode testé sur ce processeur.
 

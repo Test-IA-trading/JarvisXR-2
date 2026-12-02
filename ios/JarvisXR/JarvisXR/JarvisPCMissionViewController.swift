@@ -4,6 +4,7 @@ final class JarvisPCMissionViewController: UITableViewController {
     private struct Mission {
         let id: String
         let state: String
+        let kind: String
         let step: Int
         let report: String
         let updated: String
@@ -27,6 +28,7 @@ final class JarvisPCMissionViewController: UITableViewController {
             guard let id = item["id"] as? String, let state = item["state"] as? String else { return nil }
             self.id = id
             self.state = state
+            kind = item["kind"] as? String ?? "diagnostic"
             step = item["step"] as? Int ?? 0
             report = item["report"] as? String ?? ""
             let date = (item["updated"] as? String).flatMap { ISO8601DateFormatter().date(from: $0) }
@@ -130,7 +132,8 @@ final class JarvisPCMissionViewController: UITableViewController {
         let entry = entries[indexPath.row]
         let cell = tableView.dequeueReusableCell(withIdentifier: "mission", for: indexPath)
         var content = UIListContentConfiguration.subtitleCell()
-        content.text = "Diagnostic Git • \(entry.label)"
+        let title = entry.kind == "validation" ? "Tests JarvisXR" : "Diagnostic Git"
+        content.text = "\(title) • \(entry.label)"
         content.secondaryText = [entry.updated, entry.report, entry.active ? "Touchez pour arrêter" : ""]
             .filter { !$0.isEmpty }.joined(separator: "\n")
         content.secondaryTextProperties.numberOfLines = 0

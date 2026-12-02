@@ -129,19 +129,29 @@ def build(settings: Settings, voice: bool):
 
 
 def run(text_only: bool, tailnet_only: bool = False, project: Path | None = None, groq_key: str | None = None, voice_sample: Path | None = None,
-        voice_runtime: Path | None = None) -> int:
+        voice_runtime: Path | None = None, standard_voice: bool = False, validate_jarvis: bool = False) -> int:
     settings = Settings.load()
     reference = None
-    if voice_sample is not None:
-        from .reference_voice import ReferenceSpeaker
+    if not standard_voice:
+        from .reference_voice import ReferenceSpeaker, stored_reference
 
         try:
-            reference = ReferenceSpeaker(voice_runtime / "qwen-venv" / "Scripts" / "python.exe",
-                                         voice_runtime / "qwen-voice", voice_sample, settings.voice_sentence_silence)
-            reference.ensure()
-        except (OSError, ValueError, RuntimeError):
-            print("Impossible de charger la voix de référence. Vérifiez le moteur local et le fichier WAV.")
-            return 1
+            explicit = voice_sample is not None
+            profile = (voice_runtime, voice_sample, False) if explicit else stored_reference()
+            if profile is not None:
+                runtime, sample, bf16 = profile
+                reference = ReferenceSpeaker(runtime / "qwen-venv" / "Scripts" / "python.exe",
+                                             runtime / "qwen-voice", sample, settings.voice_sentence_silence, bf16=bf16)
+                reference.ensure()
+                print("Voix de référence prête.")
+        except (OSError, ValueError, RuntimeError, KeyError, TypeError):
+            if reference is not None:
+                reference.close()
+            reference = None
+            if voice_sample is not None:
+                print("Impossible de charger la voix de référence demandée.")
+                return 1
+            print("Voix de référence indisponible. Jarvis démarre avec la voix de secours.")
     core, speaker = build(settings, voice=reference is None and not text_only and settings.voice)
     if reference is not None and not text_only and settings.voice:
         core.speaker = speaker = reference
@@ -154,7 +164,7 @@ def run(text_only: bool, tailnet_only: bool = False, project: Path | None = None
         server = JarvisServer(core, settings, tailnet_only=tailnet_only, reference_voice=reference)
         if project is not None:
             try:
-                server.missions = Missions(data_dir() / "missions.sqlite3", project)
+                server.missions = Missions(data_dir() / "missions.sqlite3", project, validate_jarvis=validate_jarvis)
             except (OSError, ValueError):
                 server.httpd.server_close()
                 raise
@@ -366,18 +376,42 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--voix-essais", metavar="DOSSIER", nargs="?", const="", help="écrit des essais des voix françaises les plus proches")
     parser.add_argument("--tailnet-only", action="store_true", help="écoute sur la boucle locale derrière Tailscale Serve")
     parser.add_argument("--projet", type=Path, help="racine du dépôt autorisé pour les missions de diagnostic")
+    parser.add_argument("--validation-jarvis", action="store_true", help="autorise la suite de tests du dépôt JarvisXR sélectionné")
     parser.add_argument("--groq-compte-gratuit", action="store_true",
                         help="active Groq uniquement avec une organisation Free vérifiée sans moyen de paiement")
     parser.add_argument("--voix-reference", type=Path, help="fichier WAV local utilisé pour la voix de Jarvis")
     parser.add_argument("--moteur-voix", type=Path, help="dossier contenant qwen-venv et qwen-voice")
+    parser.add_argument("--voix-par-defaut", action="store_true", help="enregistre la référence et le moteur pour les prochains lancements")
+    parser.add_argument("--voix-standard", action="store_true", help="utilise la voix intégrée pour ce lancement")
     args = parser.parse_args(argv)
     if (args.voix_reference is None) != (args.moteur_voix is None):
         parser.error("--voix-reference et --moteur-voix s’utilisent ensemble")
+    if args.voix_par_defaut:
+        if args.voix_reference is None or args.voix_standard:
+            parser.error("--voix-par-defaut exige une référence et un moteur local")
+        from .reference_voice import ReferenceSpeaker, register_reference
+
+        bf16 = os.getenv("JARVIS_REFERENCE_BF16") == "1"
+        try:
+            speaker = ReferenceSpeaker(args.moteur_voix / "qwen-venv" / "Scripts" / "python.exe",
+                                       args.moteur_voix / "qwen-voice", args.voix_reference, bf16=bf16)
+            try:
+                speaker.ensure()
+            finally:
+                speaker.close()
+            register_reference(args.moteur_voix, args.voix_reference, bf16)
+        except (OSError, ValueError, RuntimeError):
+            print("La voix par défaut n’a pas été modifiée : la référence ou le moteur est indisponible.")
+            return 1
+        print("La voix de référence sera utilisée au prochain lancement normal de Jarvis PC.")
+        return 0
     key = os.getenv("JARVIS_GROQ_FREE_KEY", "").strip() if args.groq_compte_gratuit else None
     if args.groq_compte_gratuit and not key:
         parser.error("JARVIS_GROQ_FREE_KEY manque. Vérifiez d’abord que l’organisation Groq est sur le plan Free.")
     if args.projet and not args.tailnet_only:
         parser.error("--projet exige --tailnet-only")
+    if args.validation_jarvis and not args.projet:
+        parser.error("--validation-jarvis exige --projet")
     if args.analyse_voix:
         return analyse_voice(Path(args.analyse_voix))
     if args.voix_essais is not None:
@@ -388,7 +422,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.autotest:
         return autotest()
     return run(text_only=args.texte, tailnet_only=args.tailnet_only, project=args.projet, groq_key=key,
-               voice_sample=args.voix_reference, voice_runtime=args.moteur_voix)
+               voice_sample=args.voix_reference, voice_runtime=args.moteur_voix, standard_voice=args.voix_standard,
+               validate_jarvis=args.validation_jarvis)
 
 
 if __name__ == "__main__":

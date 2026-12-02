@@ -168,6 +168,8 @@ class JarvisServer:
                     return self._json(401, {"error": "Code d'appairage manquant ou faux."})
                 if self.path == "/v1/missions" and server.missions is not None:
                     return self._json(200, server.missions.snapshot())
+                if self.path == "/v1/mission-notices" and server.missions is not None:
+                    return self._json(200, server.missions.notices())
                 if self.path == "/v1/memory":
                     return self._json(200, server.memory_payload())
                 if self.path == "/v1/inbox":
@@ -180,6 +182,11 @@ class JarvisServer:
                 data = self._body()
                 if data is None:
                     return self._json(400, {"error": "Requête illisible."})
+                if self.path == "/v1/mission-notices" and server.missions is not None:
+                    try:
+                        return self._json(200, server.missions.acknowledge(data.get("ids")))
+                    except MissionError as error:
+                        return self._json(400, {"error": str(error)})
                 if self.path == "/v1/missions" and server.missions is not None:
                     try:
                         return self._json(200, server.missions.change(data))

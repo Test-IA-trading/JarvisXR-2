@@ -6,6 +6,10 @@ appareil tant que la ligne « iPhone » ne le dit pas.
 
 ## Point de reprise (à lire en premier)
 
+### Voix par défaut et suite de tests déclenchée à la voix
+
+Le compagnon mémorise le moteur et la référence dans un profil local, après un contrôle de chargement. La voix intégrée prend le relais si le profil devient indisponible. Sur le PC, le propriétaire peut autoriser explicitement l’exécution de la suite JarvisXR. Jarvis l’exécute, conserve le journal local et rapporte les résultats après un lancement à la voix. Le rapport d’achèvement demeure disponible après une déconnexion et l’écran principal le signale au retour.
+
 ### 3 décembre 2026 — Voix de référence et diagnostic à la voix
 
 Le compagnon sait générer en français depuis un WAV local avec Qwen3-TTS 0.6B Base. Sur Ryzen 7 9700X, deux phrases inédites ont pris 5,84 et 16,56 s en FP32, puis 3,12 et 8,40 s en BF16. Le PC sert la voix sur le canal audio appairé. Sur iPhone, la voix de référence prend la priorité en conversation quand elle est disponible. La recette vocale sur appareil reste à faire.

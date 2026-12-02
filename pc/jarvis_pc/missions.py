@@ -3,9 +3,12 @@ from __future__ import annotations
 
 import ast
 import os
+import re
 import shutil
 import sqlite3
+import signal
 import subprocess
+import sys
 import threading
 import time
 from datetime import datetime, timezone
@@ -22,10 +25,14 @@ def now() -> str:
 
 
 class Missions:
-    def __init__(self, path: Path, repository: Path):
+    def __init__(self, path: Path, repository: Path, *, validate_jarvis: bool = False):
         self.repository = repository.resolve(strict=True)
         if not self.repository.is_dir():
             raise ValueError("Le projet doit être un dossier Git.")
+        self.validation = self.repository / "tests" / "run_all_tests.py" if validate_jarvis else None
+        self.logs = path.parent / "validation-jarvis"
+        if self.validation is not None and (not self.validation.is_file() or not (self.repository / "ios" / "JarvisXR" / "project.yml").is_file()):
+            raise ValueError("La validation autorisée exige une copie de JarvisXR.")
         self.git = shutil.which("git")
         if not self.git:
             raise ValueError("Git doit être installé sur le PC.")
@@ -38,6 +45,12 @@ class Missions:
                 id TEXT PRIMARY KEY, created TEXT NOT NULL, updated TEXT NOT NULL,
                 state TEXT NOT NULL, step INTEGER NOT NULL DEFAULT 0, report TEXT NOT NULL DEFAULT ''
             )""")
+            columns = {row["name"] for row in self.db.execute("PRAGMA table_info(mission)")}
+            if "kind" not in columns:
+                self.db.execute("ALTER TABLE mission ADD COLUMN kind TEXT NOT NULL DEFAULT 'diagnostic'")
+            if "announced" not in columns:
+                self.db.execute("ALTER TABLE mission ADD COLUMN announced INTEGER NOT NULL DEFAULT 0")
+                self.db.execute("UPDATE mission SET announced=1 WHERE state IN (\x27completed\x27,\x27failed\x27,\x27interrupted\x27)")
             self.db.execute("CREATE TABLE IF NOT EXISTS control (id INTEGER PRIMARY KEY, stopped INTEGER NOT NULL)")
             self.db.execute("INSERT OR IGNORE INTO control VALUES (1, 0)")
             self.db.execute("""UPDATE mission SET state='interrupted', updated=?, report=?
@@ -56,33 +69,55 @@ class Missions:
 
     def snapshot(self) -> dict:
         with self.condition:
-            jobs = self.db.execute("SELECT id, created, updated, state, step, report FROM mission ORDER BY rowid DESC LIMIT 30")
-            return {"stopped": self._is_stopped(), "missions": [dict(row) for row in jobs]}
+            jobs = self.db.execute("SELECT id, created, updated, state, step, report, kind FROM mission ORDER BY rowid DESC LIMIT 30")
+            return {"stopped": self._is_stopped(), "can_validate": self.validation is not None,
+                    "missions": [dict(row) for row in jobs]}
+
+    def notices(self):
+        with self.condition:
+            rows = self.db.execute("""SELECT id, kind, state FROM mission WHERE announced=0
+                AND state IN ('completed','failed','interrupted') ORDER BY rowid LIMIT 20""")
+            return {"notices": [dict(row) for row in rows]}
+
+    def acknowledge(self, ids):
+        if not isinstance(ids, list) or not 1 <= len(ids) <= 20 or not all(isinstance(item, str) for item in ids):
+            raise MissionError("Identifiants de notification invalides.")
+        try:
+            keys = [str(UUID(item)) for item in ids]
+        except ValueError as error:
+            raise MissionError("Identifiants de notification invalides.") from error
+        with self.condition, self.db:
+            self.db.executemany("""UPDATE mission SET announced=1 WHERE id=?
+                AND state IN ('completed','failed','interrupted')""", [(key,) for key in keys])
+        return {"ok": True}
 
     def _is_stopped(self):
         return bool(self.db.execute("SELECT stopped FROM control WHERE id=1").fetchone()[0])
 
     def change(self, data: dict) -> dict:
         op = data.get("operation")
-        allowed = {"start": {"operation", "id"}, "cancel": {"operation", "id"}, "stop": {"operation"}, "resume": {"operation"}}
+        allowed = {"start": {"operation", "id"}, "validate": {"operation", "id"}, "cancel": {"operation", "id"}, "stop": {"operation"}, "resume": {"operation"}}
         if not isinstance(op, str) or op not in allowed or set(data) != allowed[op]:
             raise MissionError("Commande de mission inconnue.")
         key = None
-        if op in ("start", "cancel"):
+        if op in ("start", "validate", "cancel"):
             try:
                 key = str(UUID(data["id"]))
             except (TypeError, ValueError, AttributeError) as error:
                 raise MissionError("Identifiant de mission invalide.") from error
         with self.condition:
             with self.db:
-                if op == "start":
+                if op in ("start", "validate"):
+                    kind = "validation" if op == "validate" else "diagnostic"
+                    if op == "validate" and self.validation is None:
+                        raise MissionError("La suite de tests n’est pas autorisée sur ce PC.")
                     if not self.db.execute("SELECT 1 FROM mission WHERE id=?", (key,)).fetchone():
                         if self._is_stopped():
                             raise MissionError("L’arrêt des missions est actif.")
                         if self.db.execute("SELECT COUNT(*) FROM mission WHERE state IN ('queued','running','cancelling')").fetchone()[0] >= 3:
                             raise MissionError("La file contient déjà trois missions.")
                         stamp = now()
-                        self.db.execute("INSERT INTO mission (id, created, updated, state) VALUES (?,?,?,'queued')", (key, stamp, stamp))
+                        self.db.execute("INSERT INTO mission (id, created, updated, state, kind) VALUES (?,?,?,'queued',?)", (key, stamp, stamp, kind))
                 elif op == "cancel":
                     self._cancel("id=?", (key,))
                 elif op == "stop":
@@ -176,12 +211,65 @@ class Missions:
             return f" La syntaxe des {checked} fichiers Python vérifiés est correcte."
         return " Aucun fichier Python modifié n’a pu être analysé."
 
+    def _validate(self, key):
+        root = Path(self._git(key, "rev-parse", "--show-toplevel").strip()).resolve()
+        if root != self.repository or self.validation is None or self.validation.resolve().parent != root / "tests":
+            return "failed", "Je ne trouve pas la suite autorisée de JarvisXR."
+        commit = self._git(key, "rev-parse", "--short", "HEAD").strip()
+        self._progress(key, 1)
+        if self._stopping(key):
+            raise InterruptedError
+        self.logs.mkdir(exist_ok=True)
+        log = self.logs / f"{key}.log"
+        command = [sys.executable, "-X", "utf8", "-u", str(self.validation)]
+        with log.open("wb") as stream, subprocess.Popen(
+            command, cwd=root, stdin=subprocess.DEVNULL, stdout=stream, stderr=subprocess.STDOUT,
+            start_new_session=os.name != "nt",
+        ) as process:
+            self._progress(key, 2)
+            deadline = time.monotonic() + 180
+            while process.poll() is None:
+                if self._stopping(key) or time.monotonic() >= deadline:
+                    if os.name == "nt":
+                        taskkill = Path(os.environ.get("SystemRoot", "C:/Windows")) / "System32" / "taskkill.exe"
+                        try:
+                            subprocess.run([str(taskkill), "/PID", str(process.pid), "/T", "/F"],
+                                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5, check=False)
+                        except (OSError, subprocess.SubprocessError):
+                            pass
+                    else:
+                        try:
+                            os.killpg(process.pid, signal.SIGKILL)
+                        except ProcessLookupError:
+                            pass
+                    if process.poll() is None:
+                        process.kill()
+                    if self._stopping(key):
+                        raise InterruptedError
+                    raise TimeoutError
+                time.sleep(0.15)
+        children = 0
+        failures = []
+        with log.open(encoding="utf-8", errors="replace") as stream:
+            for line in stream:
+                summary = re.search(r"=+\s+(\d+) passed\b", line)
+                if summary:
+                    children += int(summary[1])
+                failure = re.match(r"FAILED ([\w./\\-]+(?:::[\w.-]+)*)", line)
+                if failure and len(failures) < 3:
+                    failures.append(failure[1])
+        prefix = f"Validation JarvisXR sur le PC, commit {commit}. "
+        if process.returncode == 0:
+            return "completed", prefix + f"{children} tests Python réussis et contrôles du dépôt terminés."
+        detail = f" Échecs : {', '.join(failures)}." if failures else ""
+        return "failed", prefix + f"La suite s’est arrêtée avec le code {process.returncode}.{detail} Journal disponible sur le PC."
+
     def _work(self):
         while True:
             with self.condition:
                 if self.closing:
                     return
-                row = self.db.execute("SELECT id FROM mission WHERE state='queued' ORDER BY rowid LIMIT 1").fetchone()
+                row = self.db.execute("SELECT id, kind FROM mission WHERE state='queued' ORDER BY rowid LIMIT 1").fetchone()
                 if not row or self._is_stopped():
                     self.condition.wait()
                     continue
@@ -189,15 +277,18 @@ class Missions:
                 with self.db:
                     self.db.execute("UPDATE mission SET state='running', updated=? WHERE id=?", (now(), key))
             try:
-                state, report = "completed", self._diagnose(key)
+                if row["kind"] == "validation":
+                    state, report = self._validate(key)
+                else:
+                    state, report = "completed", self._diagnose(key)
             except InterruptedError:
-                state, report = "interrupted", "Le diagnostic a été interrompu."
-            except (OSError, RuntimeError) as error:
-                state, report = "failed", ("Le diagnostic a dépassé le délai." if isinstance(error, TimeoutError)
-                                            else "Git n’a pas pu lire le dépôt autorisé.")
+                state, report = "interrupted", "La mission a été interrompue."
+            except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+                state, report = "failed", ("La mission a dépassé le délai." if isinstance(error, TimeoutError)
+                                            else "Le PC n’a pas pu terminer la mission. Vérifiez le dépôt et les outils locaux.")
             with self.condition, self.db:
                 current = self.db.execute("SELECT state FROM mission WHERE id=?", (key,)).fetchone()[0]
                 if current == "cancelling":
-                    state, report = "cancelled", "Diagnostic arrêté."
+                    state, report = "cancelled", "Mission arrêtée."
                 self.db.execute("""UPDATE mission SET state=?, report=?, updated=?,
                     step=CASE WHEN ?='completed' THEN 3 ELSE step END WHERE id=?""", (state, report, now(), state, key))

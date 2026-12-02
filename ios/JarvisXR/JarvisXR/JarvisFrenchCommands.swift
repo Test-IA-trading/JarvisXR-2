@@ -84,11 +84,17 @@ struct JarvisFrenchCommandRouter {
         }
         let request = withoutWakeWord
 
+        if ["lance les tests de mon projet", "lance les tests sur le pc", "teste jarvis sur le pc"].contains(request) {
+            return .answer(.ok("", data: ["action": "pc_mission_validate"], shouldSpeak: false))
+        }
         if ["lance le diagnostic de mon projet", "verifie mon projet sur le pc", "lance un diagnostic sur le pc"].contains(request) {
             return .answer(.ok("", data: ["action": "pc_mission_start"], shouldSpeak: false))
         }
         if ["ou en est le diagnostic", "quel est le resultat du diagnostic", "donne moi le resultat du diagnostic"].contains(request) {
             return .answer(.ok("", data: ["action": "pc_mission_status"], shouldSpeak: false))
+        }
+        if ["ou en sont les tests", "quel est le resultat des tests"].contains(request) {
+            return .answer(.ok("", data: ["action": "pc_mission_test_status"], shouldSpeak: false))
         }
         if ["montre mes missions", "affiche les missions du pc"].contains(request) {
             return .answer(.ok("", data: ["action": "pc_missions"], shouldSpeak: false))

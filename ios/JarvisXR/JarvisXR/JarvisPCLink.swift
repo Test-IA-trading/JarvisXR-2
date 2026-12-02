@@ -205,6 +205,19 @@ final class JarvisPCLink {
         send(request("/v1/missions", method: body == nil ? "GET" : "POST", body: body), completion: completion)
     }
 
+    func missionNotices(completion: @escaping ([[String: Any]]) -> Void) {
+        guard hasSecureMissionAddress else { completion([]); return }
+        send(request("/v1/mission-notices")) { result in
+            guard case .success(let value) = result else { completion([]); return }
+            completion(value["notices"] as? [[String: Any]] ?? [])
+        }
+    }
+
+    func acknowledgeMissionNotices(_ ids: [String]) {
+        guard hasSecureMissionAddress, !ids.isEmpty else { return }
+        send(request("/v1/mission-notices", method: "POST", body: ["ids": ids])) { _ in }
+    }
+
     /// « Relié à Jarvis PC » with its brain's name, or why not.
     func checkConnection(completion: @escaping (Result<String, LinkError>) -> Void) {
         send(request("/v1/health")) { [weak self] result in

@@ -37,6 +37,9 @@ final class JarvisRootViewController: UIViewController, UITextFieldDelegate {
     private var brainReplyStreaming = false
     /// Each request and each question to the brain: a late answer to an earlier one is dropped.
     private var brainTurn = 0
+    private var missionNoticeTimer: Timer?
+    private var readingMissionNotices = false
+    private let missionNoticesKey = "Jarvis.shownMissionNotices"
     /// The request being handled, and one that waits for the screen (background watch).
     private var lastCommandText = ""
     private var pendingScreenCommand: (text: String, date: Date)?
@@ -147,12 +150,20 @@ final class JarvisRootViewController: UIViewController, UITextFieldDelegate {
         }
         offerLocalVoiceIfNeeded()
         // Back from Settings or another screen: share notes and hear the PC's messages.
-        if !isUITestMode { synchronizeWithPC() }
+        if !isUITestMode {
+            synchronizeWithPC()
+            checkMissionNotices()
+            missionNoticeTimer = Timer.scheduledTimer(withTimeInterval: 8, repeats: true) { [weak self] _ in
+                self?.checkMissionNotices()
+            }
+        }
         scheduleWakeListening()
     }
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        missionNoticeTimer?.invalidate()
+        missionNoticeTimer = nil
         // Vision, the cube and Settings own the microphone while they are on screen.
         stopWakeListening()
         cancelThinkingFiller()
@@ -171,6 +182,7 @@ final class JarvisRootViewController: UIViewController, UITextFieldDelegate {
         if runPendingScreenCommand() { return }
         scheduleWakeListening()
         synchronizeWithPC()
+        checkMissionNotices()
     }
 
     @objc private func appEnteredBackground() {
@@ -281,6 +293,41 @@ final class JarvisRootViewController: UIViewController, UITextFieldDelegate {
             if self.speech.isEnabled, !self.voiceInput.isListening, !self.speech.isSpeaking {
                 self.speech.speak(text)
             }
+        }
+    }
+
+    private func checkMissionNotices() {
+        let link = JarvisPCLink.shared
+        guard link.hasSecureMissionAddress, !readingMissionNotices, viewIfLoaded?.window != nil,
+              navigationController?.topViewController === self, UIApplication.shared.applicationState == .active,
+              !JarvisEmergencyStop.shared.isEngaged else { return }
+        readingMissionNotices = true
+        link.missionNotices { [weak self] notices in
+            guard let self else { return }
+            self.readingMissionNotices = false
+            guard !notices.isEmpty, self.viewIfLoaded?.window != nil, self.navigationController?.topViewController === self,
+                  UIApplication.shared.applicationState == .active, !JarvisEmergencyStop.shared.isEngaged,
+                  self.interfaceState != .processing, !self.speech.isSpeaking, !JarvisLocalBrain.shared.isGenerating,
+                  !self.voiceInput.isListening || self.isWakeListening else { return }
+            let defaults = UserDefaults.standard
+            let previous = defaults.stringArray(forKey: self.missionNoticesKey) ?? []
+            let ids = notices.compactMap { $0["id"] as? String }
+            let unseen = notices.filter { ($0["id"] as? String).map { !previous.contains($0) } ?? false }
+            if let notice = unseen.first {
+                let subject = notice["kind"] as? String == "validation" ? "La suite de tests" : "Le diagnostic"
+                let message: String
+                if unseen.count > 1 {
+                    message = "\(unseen.count) missions ont un résultat, Monsieur. Dites « Montre mes missions »."
+                } else if notice["state"] as? String == "completed" {
+                    message = notice["kind"] as? String == "validation" ? "La suite de tests est terminée, Monsieur." : "Le diagnostic est terminé, Monsieur."
+                } else {
+                    message = "\(subject) demande votre attention. Dites « Montre mes missions »."
+                }
+                self.showTransient(message)
+                UIAccessibility.post(notification: .announcement, argument: message)
+                defaults.set(Array((previous + ids).suffix(100)), forKey: self.missionNoticesKey)
+            }
+            link.acknowledgeMissionNotices(ids)
         }
     }
 
@@ -1261,38 +1308,39 @@ final class JarvisRootViewController: UIViewController, UITextFieldDelegate {
         }
     }
 
-    private func speakPCMission(start: Bool) {
+    private func speakPCMission(operation: String?, kind: String) {
         let link = JarvisPCLink.shared
         guard link.hasSecureMissionAddress else {
             render(response: .ok("Renseignez l’adresse HTTPS de Jarvis PC dans les réglages, Monsieur."))
             return
         }
         let turn = brainTurn
-        let id = start ? UUID().uuidString.lowercased() : nil
-        link.missions(operation: start ? "start" : nil, id: id) { [weak self] result in
+        let id = operation.map { _ in UUID().uuidString.lowercased() }
+        link.missions(operation: operation, id: id) { [weak self] result in
             guard let self, self.brainTurn == turn, !JarvisEmergencyStop.shared.isEngaged else { return }
             if case .success(let value) = result {
-                self.render(response: .ok(Self.pcMissionSummary(value, id: id)))
+                self.render(response: .ok(Self.pcMissionSummary(value, id: id, kind: kind)))
             } else {
-                let message = start
-                    ? "Je n’ai pas reçu de confirmation du PC. Demandez-moi l’état du diagnostic avant de le relancer."
+                let message = operation != nil
+                    ? "Je n’ai pas reçu de confirmation du PC. Demandez-moi l’état de la mission avant de la relancer."
                     : "Je n’arrive pas à joindre le PC, Monsieur."
                 self.render(response: .ok(message))
             }
         }
     }
 
-    private static func pcMissionSummary(_ result: [String: Any], id: String?) -> String {
+    private static func pcMissionSummary(_ result: [String: Any], id: String?, kind: String) -> String {
         if let message = result["error"] as? String { return message }
         let missions = result["missions"] as? [[String: Any]] ?? []
-        let mission = id.flatMap { key in missions.first { $0["id"] as? String == key } } ?? (id == nil ? missions.first : nil)
+        let mission = id.flatMap { key in missions.first { $0["id"] as? String == key } } ?? (id == nil ? missions.first { ($0["kind"] as? String ?? "diagnostic") == kind } : nil)
         guard let mission, let state = mission["state"] as? String else {
-            return "Je ne trouve aucun diagnostic enregistré, Monsieur."
+            return kind == "validation" ? "Je ne trouve aucun test enregistré, Monsieur." : "Je ne trouve aucun diagnostic enregistré, Monsieur."
         }
+        let topic = mission["kind"] as? String == "validation" ? "la suite de tests" : "le diagnostic"
         switch state {
-        case "queued": return "Le PC a mis le diagnostic en file d’attente, Monsieur."
-        case "running": return "Le diagnostic du projet est en cours, Monsieur."
-        case "cancelling": return "Le PC termine l’arrêt du diagnostic."
+        case "queued": return "Le PC a mis \(topic) en file d’attente, Monsieur."
+        case "running": return "Le PC exécute \(topic), Monsieur."
+        case "cancelling": return "Le PC termine l’arrêt de la mission."
         default:
             let report = mission["report"] as? String ?? ""
             return report.isEmpty ? "Le diagnostic est arrêté." : report
@@ -1318,10 +1366,16 @@ final class JarvisRootViewController: UIViewController, UITextFieldDelegate {
         }
         switch response.data["action"] {
         case "pc_mission_start":
-            speakPCMission(start: true)
+            speakPCMission(operation: "start", kind: "diagnostic")
+            return
+        case "pc_mission_validate":
+            speakPCMission(operation: "validate", kind: "validation")
             return
         case "pc_mission_status":
-            speakPCMission(start: false)
+            speakPCMission(operation: nil, kind: "diagnostic")
+            return
+        case "pc_mission_test_status":
+            speakPCMission(operation: nil, kind: "validation")
             return
         case "pc_missions":
             navigationController?.pushViewController(JarvisPCMissionViewController(), animated: true)

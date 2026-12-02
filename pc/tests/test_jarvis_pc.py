@@ -661,6 +661,13 @@ def test_tailnet_missions_are_authenticated_persistent_and_fixed_scope(memory, t
         assert git("rev-parse", "--short", "HEAD") in job["report"]
         assert "local-note.txt" not in job["report"]
         assert "broken.py, ligne 1" in job["report"]
+        assert _call(server, "/v1/mission-notices", code=None)[0] == 401
+        expected = [{"id": key, "kind": "diagnostic", "state": "completed"}]
+        assert json.loads(_call(server, "/v1/mission-notices")[1])["notices"] == expected
+        assert json.loads(_call(server, "/v1/mission-notices")[1])["notices"] == expected
+        assert _call(server, "/v1/mission-notices", {"ids": [key]})[0] == 200
+        assert json.loads(_call(server, "/v1/mission-notices")[1])["notices"] == []
+        assert "error" in json.loads(_call(server, "/v1/missions", {"operation": "validate", "id": str(uuid4())})[1])
         assert json.loads(_call(server, "/v1/missions", {"operation": "stop"})[1])["stopped"]
         assert "error" in json.loads(_call(server, "/v1/missions", {**start, "id": str(uuid4())})[1])
     finally:
@@ -759,3 +766,21 @@ def test_emergency_stop_interrupts_the_current_mission_and_cancels_the_queue(tmp
         assert all("publié" not in job["report"] for job in jobs)
     finally:
         worker.close()
+
+def test_reference_profile_keeps_a_private_copy_independent_of_original(tmp_path, monkeypatch):
+    import wave
+
+    from jarvis_pc import reference_voice
+
+    private = tmp_path / "private"
+    private.mkdir()
+    monkeypatch.setattr(reference_voice, "data_dir", lambda: private)
+    sample = tmp_path / "test-silence.wav"
+    with wave.open(str(sample), "wb") as target:
+        target.setparams((1, 2, 16000, 0, "NONE", "not compressed"))
+        target.writeframes(bytes(320))
+    assert reference_voice.stored_reference() is None
+    reference_voice.register_reference(tmp_path, sample, bf16=True)
+    runtime, retained, bf16 = reference_voice.stored_reference()
+    assert runtime == tmp_path.resolve() and bf16
+    assert retained.parent == private and retained.read_bytes() == sample.read_bytes()
