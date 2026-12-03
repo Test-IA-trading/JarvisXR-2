@@ -382,6 +382,7 @@ final class JarvisSettingsViewController: UIViewController {
         let chooseButton = actionButton("Choisir la voix", identifier: "jarvis.settings.voice.choose", action: #selector(chooseVoiceTapped(_:)))
         let betterButton = actionButton("Voix plus naturelle", identifier: "jarvis.settings.voice.better", action: #selector(betterVoiceTapped))
         stackView.addArrangedSubview(horizontalRow([chooseButton, betterButton]))
+        stackView.addArrangedSubview(actionButton("Voix de référence hors ligne", identifier: "jarvis.settings.voice.reference", action: #selector(referenceVoiceHelp)))
 
         // A voice downloaded in iOS Settings shows up when the user comes back.
         let center = NotificationCenter.default
@@ -395,7 +396,24 @@ final class JarvisSettingsViewController: UIViewController {
     }
 
     private func refreshVoiceSection() {
-        voiceStatusLabel.text = JarvisSpeechService.shared.currentVoiceDescription()
+        if JarvisReferencePhoneVoice.shared.isInstalled {
+            voiceStatusLabel.text = "Voix de référence installée sur cet iPhone."
+        } else if JarvisPCVoice.shared.prefersReference {
+            voiceStatusLabel.text = "Voix de référence fournie par Jarvis PC."
+        } else {
+            voiceStatusLabel.text = JarvisSpeechService.shared.currentVoiceDescription()
+        }
+    }
+
+    @objc private func referenceVoiceHelp() {
+        if JarvisReferencePhoneVoice.shared.isUsable {
+            JarvisSpeechService.shared.speak("La voix de référence est disponible sur cet iPhone, Monsieur.")
+            return
+        }
+        let message = "Décompressez l’archive privée de votre voix dans Fichiers. Déplacez le dossier « Voix de reference » dans Sur mon iPhone › JARVIS, puis revenez ici."
+        let alert = UIAlertController(title: "Voix de référence sur l’iPhone", message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "D’accord", style: .default))
+        present(alert, animated: true)
     }
 
     @objc private func chooseVoiceTapped(_ sender: UIButton) {

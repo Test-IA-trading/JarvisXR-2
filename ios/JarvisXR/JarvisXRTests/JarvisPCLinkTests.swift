@@ -22,6 +22,21 @@ final class JarvisPCLinkTests: XCTestCase {
         super.tearDown()
     }
 
+    func testOfflineVoiceNeedsModelAndPrivateSpeakerProfile() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let paths = ["host/config.json", "coreml/talker0.mlmodelc", "coreml/talker1.mlmodelc",
+                     "vochead", "voices/jarvis/voice.json", "voices/jarvis/spk_embed.npy", "voices/jarvis/ref_codes.npy"]
+        for path in paths.dropLast() {
+            let item = root.appendingPathComponent(path)
+            try FileManager.default.createDirectory(at: item.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data().write(to: item)
+        }
+        XCTAssertFalse(JarvisReferencePhoneVoice.isInstalled(in: root))
+        try Data().write(to: root.appendingPathComponent(paths.last!))
+        XCTAssertTrue(JarvisReferencePhoneVoice.isInstalled(in: root))
+    }
+
     func testAddressesBecomeThePCsURL() {
         XCTAssertEqual(JarvisPCLink.url(address: "192.168.1.23", path: "/v1/health")?.absoluteString, "http://192.168.1.23:8765/v1/health")
         XCTAssertEqual(JarvisPCLink.url(address: " 192.168.1.23:9000 ", path: "/v1/ask")?.absoluteString, "http://192.168.1.23:9000/v1/ask")

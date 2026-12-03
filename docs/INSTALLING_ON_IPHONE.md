@@ -42,3 +42,9 @@ Free Apple ID signing commonly expires after seven days and requires refresh. Ap
 ## Guided Access
 
 Only enable Guided Access after confirming camera, microphone, speech, typed commands, Settings, and the exit process work correctly. Guided Access restricts app switching; it does not grant JARVIS additional system privileges.
+
+## Installer la voix de référence hors ligne
+
+Le dossier privé de la voix est livré séparément de l’IPA. Transférez **Jarvis-voix-iPhone.zip** sur votre iPhone par USB ou votre espace de fichiers habituel. Dans **Fichiers**, touchez le ZIP pour le décompresser, puis déplacez **Voix de reference** sous **Sur mon iPhone › JARVIS**. Prévoyez la place pour l’archive et le dossier décompressé. Le ZIP peut ensuite être retiré du téléphone.
+
+Revenez dans **Réglages › Voix de Jarvis**. Touchez **Voix de référence hors ligne** pour écouter un essai. Pour vérifier l’autonomie, mettez le téléphone en mode avion, puis demandez une phrase nouvelle. La synthèse repose sur le modèle Core ML et le profil installés sur le téléphone. [Modèle public](https://huggingface.co/tinytrashlabs/Qwen3-TTS-0.6B-Base-ANE)

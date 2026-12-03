@@ -1286,7 +1286,7 @@ final class JarvisRootViewController: UIViewController, UITextFieldDelegate {
 
     /// If the reply never becomes audible, say so instead of staying silent.
     private func scheduleSpeechStartCheck() {
-        let delay: TimeInterval = JarvisPCVoice.shared.prefersReference ? 21 : 2.5
+        let delay: TimeInterval = JarvisReferencePhoneVoice.shared.isUsable || JarvisPCVoice.shared.prefersReference ? 21 : 2.5
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
             guard let self, self.speech.speechFailedToStart(after: delay - 0.1) else { return }
             self.setInterfaceState(.ready, hint: "La voix ne démarre pas : montez le volume, ou vérifiez qu'une voix française est installée (Réglages iOS › Accessibilité › Contenu énoncé › Voix).")

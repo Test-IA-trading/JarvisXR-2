@@ -21,6 +21,7 @@ final class JarvisDuplexAudio {
     private(set) var microphoneSampleRate: Double = 48_000
     /// Why the last start failed (Diagnostics), without any audio.
     private(set) var lastFailure: String?
+    private var playbackOnly = false
     private var engine: AVAudioEngine?
     private var player: AVAudioPlayerNode?
     private var playerFormat: AVAudioFormat?
@@ -92,6 +93,28 @@ final class JarvisDuplexAudio {
         }
     }
 
+    /// Playback for typed replies or when microphone permission is off.
+    func startPlayback(rate: Double) -> Bool {
+        guard let format = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 1) else { return false }
+        let engine = AVAudioEngine()
+        let player = AVAudioPlayerNode()
+        engine.attach(player)
+        engine.connect(player, to: engine.mainMixerNode, format: format)
+        do {
+            try engine.start()
+        } catch { return false }
+        self.engine = engine
+        self.player = player
+        playerFormat = format
+        playbackOnly = true
+        isRunning = true
+        configurationObserver = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self, weak engine] _ in
+            guard let self, engine?.isRunning == false else { return }
+            self.onStopped?()
+        }
+        return true
+    }
+
     /// When Jarvis's voice was last heard through this engine (main queue).
     private(set) var lastVoiceAt = Date.distantPast
 
@@ -154,10 +177,11 @@ final class JarvisDuplexAudio {
         listener.clearPreRoll()
         player?.stop()
         if let engine {
-            engine.inputNode.removeTap(onBus: 0)
+            if !playbackOnly { engine.inputNode.removeTap(onBus: 0) }
             engine.stop()
         }
-        let wasRunning = isRunning
+        let shouldDeactivate = isRunning && !playbackOnly
+        playbackOnly = false
         engine = nil
         player = nil
         playerFormat = nil
@@ -165,7 +189,7 @@ final class JarvisDuplexAudio {
         converterInput = nil
         isRunning = false
         usesVoiceProcessing = false
-        if wasRunning {
+        if shouldDeactivate {
             try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         }
     }

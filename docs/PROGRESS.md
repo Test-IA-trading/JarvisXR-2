@@ -6,6 +6,10 @@ appareil tant que la ligne « iPhone » ne le dit pas.
 
 ## Point de reprise (à lire en premier)
 
+### Voix de référence directement sur iPhone
+
+Le moteur Core ML QwenANE utilise un dossier local contenant les poids compilés Qwen3-TTS 0.6B et les paramètres vocaux exportés séparément. Importer l’archive privée par Fichiers puis placer **Voix de reference** sous **Sur mon iPhone › JARVIS**. La voix locale y devient prioritaire pour les réponses tapées et vocales. En mode avion, faire lire une phrase inédite pour vérifier la synthèse. La compilation et le test matériel restent distincts. [Moteur QwenANE](https://github.com/TinyTrashLabs/gloam-voice-studio/tree/7abbd5ff207fabacf47679dbafb96668f038592a/Sources/QwenANE) [Poids compilés](https://huggingface.co/tinytrashlabs/Qwen3-TTS-0.6B-Base-ANE/tree/551e82a5618b4804a51559bc508fece40d63b6a7)
+
 ### Voix par défaut et suite de tests déclenchée à la voix
 
 Le compagnon mémorise le moteur et la référence dans un profil local, après un contrôle de chargement. La voix intégrée prend le relais si le profil devient indisponible. Sur le PC, le propriétaire peut autoriser explicitement l’exécution de la suite JarvisXR. Jarvis l’exécute, conserve le journal local et rapporte les résultats après un lancement à la voix. Le rapport d’achèvement demeure disponible après une déconnexion et l’écran principal le signale au retour.

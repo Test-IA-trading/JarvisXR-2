@@ -51,6 +51,7 @@ final class JarvisSpeechService: NSObject, AVSpeechSynthesizerDelegate, @uncheck
     /// Renders Jarvis's voice into buffers for the conversation audio (JarvisDuplexAudio),
     /// which plays them with echo cancellation so the user can interrupt by speaking.
     private let renderer = AVSpeechSynthesizer()
+    private var replyPlayback: JarvisDuplexAudio?
     private var duplexGeneration = 0
     private var duplexRendering = 0
     private var duplexPendingBuffers = 0
@@ -382,20 +383,29 @@ final class JarvisSpeechService: NSObject, AVSpeechSynthesizerDelegate, @uncheck
 
     /// Lowers Jarvis's voice while the user may be speaking over it, as a person would.
     func setVoiceLowered(_ lowered: Bool) {
-        JarvisDuplexAudio.shared.setVoiceLowered(lowered)
+        (replyPlayback ?? JarvisDuplexAudio.shared).setVoiceLowered(lowered)
     }
 
     /// Speaks `utterance` through the conversation audio when it is open, its buffers
     /// following each other without a gap. False otherwise: the synthesizer speaks.
     private func speakThroughConversationAudio(_ utterance: AVSpeechUtterance, text: String, stream: Bool = false) -> Bool {
-        guard JarvisDuplexAudio.shared.isRunning else { return false }
+        let reference = JarvisReferencePhoneVoice.shared.isUsable
+        if !duplexActive && !JarvisDuplexAudio.shared.isRunning {
+            guard reference || JarvisPCVoice.shared.prefersReference else { return false }
+            activateAudioSession()
+            let output = JarvisDuplexAudio()
+            guard output.startPlayback(rate: JarvisReferencePhoneVoice.sampleRate) else { return false }
+            output.onStopped = { [weak self] in self?.stopConversationVoice(reportFinish: true) }
+            replyPlayback = output
+        }
+        let starting = !duplexActive
         let generation = duplexGeneration
         duplexActive = true
         duplexIsStream = stream
         // A whole reply is rendered sentence by sentence by Jarvis's own voices, in order: the
         // first sentence is heard as soon as it is ready instead of after the whole text (a kept
         // answer, said at once, is then really faster to hear, §8.3).
-        let ownVoice = JarvisLocalVoice.shared.isUsable || JarvisPCVoice.shared.isUsable
+        let ownVoice = reference || JarvisLocalVoice.shared.isUsable || JarvisPCVoice.shared.isUsable
         let pieces = Self.spokenPieces(of: text, stream: stream, ownVoice: ownVoice)
         for piece in pieces {
             renderThroughConversationAudio(piece, utterance: pieces.count == 1 ? utterance : makeUtterance(piece, profile: profile), generation: generation)
@@ -403,7 +413,8 @@ final class JarvisSpeechService: NSObject, AVSpeechSynthesizerDelegate, @uncheck
         // A voice that renders nothing: the synthesizer says the text instead. Jarvis's own
         // voice gets longer (8 s): while the brain writes, its first sentence can take a few
         // seconds, and switching to the iPhone's voice was heard as « not the right voice ».
-        let patience: TimeInterval = JarvisPCVoice.shared.prefersReference ? 21 : (JarvisLocalVoice.shared.isUsable ? 8 : 3)
+        if !starting { return true }
+        let patience: TimeInterval = reference || JarvisPCVoice.shared.prefersReference ? 21 : (JarvisLocalVoice.shared.isUsable ? 8 : 3)
         DispatchQueue.main.asyncAfter(deadline: .now() + patience) { [weak self] in
             guard let self, self.duplexGeneration == generation, self.duplexActive, !self.duplexStarted else { return }
             self.stopConversationVoice(reportFinish: false)
@@ -442,12 +453,32 @@ final class JarvisSpeechService: NSObject, AVSpeechSynthesizerDelegate, @uncheck
             self.notePlayedIfDone(playback)
             self.finishConversationVoiceIfDone()
         }
-        if JarvisPCVoice.shared.prefersReference || (!JarvisLocalVoice.shared.isUsable && JarvisPCVoice.shared.isUsable) {
-            JarvisPCVoice.shared.render(text, deliver: deliver)
-        } else if JarvisLocalVoice.shared.isUsable {
-            JarvisLocalVoice.shared.render(text, deliver: deliver)
+        let fallback = { [weak self] in
+            guard let self, self.duplexGeneration == generation else { return }
+            if JarvisPCVoice.shared.prefersReference || (!JarvisLocalVoice.shared.isUsable && JarvisPCVoice.shared.isUsable) {
+                JarvisPCVoice.shared.render(text, deliver: deliver)
+            } else if JarvisLocalVoice.shared.isUsable {
+                JarvisLocalVoice.shared.render(text, deliver: deliver)
+            } else {
+                self.renderWithSystemVoice(utterance, generation: generation, playback: playback)
+            }
+        }
+        if JarvisReferencePhoneVoice.shared.isUsable {
+            var receivedAudio = false
+            JarvisReferencePhoneVoice.shared.render(text, onAudio: { [weak self] buffer in
+                guard let self, self.duplexGeneration == generation else { return }
+                self.playConversationBuffer(buffer, generation: generation, playback: playback)
+                receivedAudio = true
+            }, finished: { [weak self] in
+                guard let self, self.duplexGeneration == generation else { return }
+                guard receivedAudio else { fallback(); return }
+                self.duplexRendering = max(0, self.duplexRendering - 1)
+                playback.rendered = true
+                self.notePlayedIfDone(playback)
+                self.finishConversationVoiceIfDone()
+            })
         } else {
-            renderWithSystemVoice(utterance, generation: generation, playback: playback)
+            fallback()
         }
     }
 
@@ -482,7 +513,7 @@ final class JarvisSpeechService: NSObject, AVSpeechSynthesizerDelegate, @uncheck
 
     /// Queues one buffer of Jarvis's voice after the others in the conversation audio.
     private func playConversationBuffer(_ buffer: AVAudioPCMBuffer, generation: Int, playback: JarvisSentencePlayback) {
-        let accepted = JarvisDuplexAudio.shared.play(buffer) { [weak self] in
+        let accepted = (replyPlayback ?? JarvisDuplexAudio.shared).play(buffer) { [weak self] in
             guard let self, self.duplexGeneration == generation else { return }
             self.duplexPendingBuffers = max(0, self.duplexPendingBuffers - 1)
             playback.pending = max(0, playback.pending - 1)
@@ -505,6 +536,9 @@ final class JarvisSpeechService: NSObject, AVSpeechSynthesizerDelegate, @uncheck
         duplexActive = false
         duplexStarted = false
         duplexIsStream = false
+        replyPlayback?.stop()
+        replyPlayback = nil
+        deactivateAudioSessionIfIdle()
         onSpeechFinish?()
     }
 
@@ -521,7 +555,14 @@ final class JarvisSpeechService: NSObject, AVSpeechSynthesizerDelegate, @uncheck
         renderer.stopSpeaking(at: .immediate)
         JarvisPCVoice.shared.cancelAll()
         JarvisLocalVoice.shared.cancelAll()
-        JarvisDuplexAudio.shared.stopVoice()
+        JarvisReferencePhoneVoice.shared.cancelAll()
+        if let replyPlayback {
+            replyPlayback.stop()
+            self.replyPlayback = nil
+            deactivateAudioSessionIfIdle()
+        } else {
+            JarvisDuplexAudio.shared.stopVoice()
+        }
         if reportFinish {
             DispatchQueue.main.async { [weak self] in
                 self?.onSpeechFinish?()

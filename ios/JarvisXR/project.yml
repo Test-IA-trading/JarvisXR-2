@@ -5,6 +5,9 @@ options:
     iOS: "18.0"
   createIntermediateGroups: true
 packages:
+  GloamVoice:
+    url: https://github.com/TinyTrashLabs/gloam-voice-studio
+    revision: 7abbd5ff207fabacf47679dbafb96668f038592a
   # Jarvis's voice on the iPhone (Piper « pierre » through sherpa-onnx, with espeak-ng):
   # 1.13.8 is the last release that phonemizes French by itself. Apache 2.0.
   SherpaOnnx:
@@ -46,6 +49,8 @@ targets:
       - target: JarvisXRWidgets
       - package: SherpaOnnx
         product: sherpa-onnx
+      - package: GloamVoice
+        product: QwenANE
     postBuildScripts:
       - name: Embed llama.cpp framework (iPhone builds)
         basedOnDependencyAnalysis: false
